@@ -164,6 +164,28 @@ test("ملف Excel ورسوم السيارة تُنشأ", () => {
 });
 
 // قاعدة سحابية وهمية بنفس سلوك claude.ai الموثق، يشترك فيها أكثر من جهاز
+test("صيانة: لكل عمل من «أخرى» موعده المستقل، وبلا موعد لا يظهر تنبيه", () => {
+  const m = [MT({ type: "other", note: "بخاخات", nextKm: 5000 }), MT({ type: "other", note: "تظليل" }), MT({ type: "other", note: "سير", odometer: 85100, nextKm: 20000 })];
+  const x = I.maintenance(D({ maintenance: m, settings: { odo: { value: 90100, date: "2026-02-01" } } }), "2026-02-01").filter((y) => y.type === "other");
+  assert.deepEqual(x.map((y) => [y.last.note, y.state]), [["بخاخات", "overdue"], ["سير", "ok"]]);
+});
+test("صيانة: التكاليف مجمعة، والسجل بلا مبلغ لا يُفترض له رقم", () => {
+  const c = I.serviceCosts([MT({ cost: 200 }), MT({ cost: 100 }), MT({ type: "battery", cost: 450 }), MT({ type: "tires", cost: null })]);
+  assert.equal(c.total, 750); assert.equal(c.unknown, 1); assert.deepEqual(c.items[0], { type: "battery", n: 1, cost: 450, unknown: 0 });
+});
+test("رحلات: تكلفة قراءة السيارة مفصولة عن التقديرية", () => {
+  const t = { date: day(1), km: 100 }, fills = [F(85000, 40)];
+  const c = I.tripCosts([{ ...t, lPer100: 8 }, t], 10, fills); assert.equal(c.measured.cost, 16); assert.equal(c.estimated.cost, 20); assert.equal(c.unknown, 0);
+  assert.equal(I.tripCosts([t], null, fills).unknown, 1);
+});
+test("آخر ثلاث فترات: الأحدث أولًا وبلا قراءات غير منطقية", () => {
+  const s = A.buildSegments([F(85000, 40), F(85500, 40), F(86000, 41), F(86500, 2), F(87000, 42), F(87500, 43)]);
+  assert.deepEqual(I.lastPeriods(s).map((x) => x.liters), [43, 42, 41]);
+});
+test("استعادة: ملف بلا إعدادات يُعرف حتى لا تضيع إعداداتك", () => {
+  const st = S.create(memory()); assert.equal(st.parseImport(JSON.stringify([F(85000, 40)])).hasSettings, false); assert.equal(st.parseImport(JSON.stringify(D({ fills: [F(85000, 40)] }))).hasSettings, true);
+});
+
 function fakeDb(o = {}) {
   const docs = new Map(), subs = new Set(), st = { fail: 0, code: "unavailable", writes: 0 };
   const snap = (p) => ({ id: p.split("/").pop(), exists: docs.has(p), data: () => docs.get(p), metadata: { fromCache: !!o.cache } });

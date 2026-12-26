@@ -87,15 +87,18 @@
     tireRotate: ["تدوير الإطارات", "tire"], tirePressure: ["ضغط الإطارات", "tire"], tires: ["تغيير الإطارات", "tire"], brakes: ["الفرامل", "brake"],
     sparkPlugs: ["البواجي", "spark"], brakeFluid: ["زيت الفرامل", "oil"], coolant: ["سائل التبريد", "oil"], battery: ["البطارية", "battery"], other: ["أخرى", "wrench"],
   };
-  const CORE = ["oil", "oilFilter", "airFilter", "cabinFilter", "tireRotate", "tirePressure"];
+  const CORE = ["oil", "oilFilter", "airFilter", "cabinFilter", "tireRotate", "tirePressure", "tires", "battery", "brakes"];
 
   /* حالة كل بند من آخر سجل له. لا موعد إلا إذا حددته أنت من دليل السيارة. */
   function maintenance(data, today) {
     const odo = currentOdo(data), latest = {};
-    data.maintenance.forEach((m) => { const p = latest[m.type]; if (m.type !== "other" && (!p || m.odometer > p.odometer || (m.odometer === p.odometer && m.date > p.date))) latest[m.type] = m; });
+    // بنود «أخرى» تُميَّز بملاحظتها، فلكل عمل موعده المستقل
+    const keyOf = (m) => (m.type === "other" ? "other:" + m.note.trim() : m.type);
+    data.maintenance.forEach((m) => { const k = keyOf(m), p = latest[k]; if (!p || m.odometer > p.odometer || (m.odometer === p.odometer && m.date > p.date)) latest[k] = m; });
+    Object.keys(latest).forEach((k) => { const m = latest[k]; if (m.type === "other" && !m.nextKm && !m.nextMonths) delete latest[k]; }); // بلا موعد: يكفي وجوده في السجل
     const rank = { overdue: 0, soon: 1, ok: 2, noplan: 3, none: 4 };
-    return [...new Set([...CORE, ...Object.keys(latest)])].map((type) => {
-      const m = latest[type];
+    return [...new Set([...CORE, ...Object.keys(latest)])].map((key) => {
+      const m = latest[key], type = m ? m.type : key;
       if (!m) return { type, state: "none" };
       const dueOdo = m.nextKm ? m.odometer + m.nextKm : null, dueDate = m.nextMonths ? addMonths(m.date, m.nextMonths) : null;
       const kmLeft = dueOdo ? dueOdo - odo.value : null, daysLeft = dueDate ? daysBetween(today, dueDate) : null;
@@ -106,6 +109,21 @@
     }).sort((a, b) => rank[a.state] - rank[b.state]);
   }
 
-  FG.insights = { currentOdo, fuelLevel, daily, periodStats, compare, monthRange, groupTrips, maintenance, TYPES, addDays, addMonths, daysBetween, within };
+  // مصروف الصيانة لكل بند، من الأعلى إلى الأقل. السجل بلا تكلفة يُعدّ ولا يُفترض له مبلغ.
+  function serviceCosts(list) {
+    const map = new Map();
+    list.forEach((m) => { const g = map.get(m.type) || { type: m.type, n: 0, cost: 0, unknown: 0 }; g.n++; if (m.cost) g.cost += m.cost; else g.unknown++; map.set(m.type, g); });
+    return { total: sum(list, (m) => m.cost || 0), unknown: list.filter((m) => !m.cost).length, items: [...map.values()].sort((a, b) => b.cost - a.cost) };
+  }
+  // تكلفة الرحلات مفصولة: من قراءة شاشة السيارة، وتقديرية من متوسطك العام
+  function tripCosts(trips, kmpl, fills) {
+    const out = { measured: { n: 0, cost: 0 }, estimated: { n: 0, cost: 0 }, unknown: 0 };
+    trips.forEach((t) => { const c = A.tripCost(t, kmpl, fills); if (c.cost == null) { out.unknown++; return; } const g = c.measured ? out.measured : out.estimated; g.n++; g.cost += c.cost; });
+    return out;
+  }
+  // آخر الفترات المقاسة الصالحة، والأحدث أولًا
+  const lastPeriods = (segments, n = 3) => segments.filter((s) => s.status !== "suspect").slice(-n).reverse();
+
+  FG.insights = { serviceCosts, tripCosts, lastPeriods, currentOdo, fuelLevel, daily, periodStats, compare, monthRange, groupTrips, maintenance, TYPES, addDays, addMonths, daysBetween, within };
   if (typeof module !== "undefined") module.exports = FG;
 })(typeof window !== "undefined" ? window : globalThis);

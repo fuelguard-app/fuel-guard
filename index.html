@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0a0e14">
+<meta name="theme-color" content="#0c0e11">
 <title>FUEL GUARD</title>
 <meta name="claude:search" content="موقع FUEL GUARD العربي لتتبع استهلاك الوقود. يسجل المستخدم تعبئات البنزين والرحلات، ويرى كم/لتر وتكلفة الكيلومتر ومواعيد الصيانة والتغيرات غير الطبيعية، ويصدّر تقارير PDF وExcel. Arabic RTL fuel log, mileage tracker and car fuel economy dashboard with a dark instrument-cluster look, blue and green gauges and a Mazda 6 illustration.">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="css/style.css?v=6">
+<link rel="stylesheet" href="css/style.css?v=7">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/></symbol><symbol id="i-dash" viewBox="0 0 24 24"><path d="M4.5 18a9 9 0 1115 0M12 14l4-5M12 14h.01"/></symbol><symbol id="i-fuel" viewBox="0 0 24 24"><path d="M4 21V4h10v17M3 21h12M7 8h4M14 11h2v6a2 2 0 004 0V9l-3-3"/></symbol><symbol id="i-analysis" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></symbol><symbol id="i-trips" viewBox="0 0 24 24"><path d="M6 21c-2.5-3-3.5-4.7-3.5-6.2a3.5 3.5 0 017 0C9.5 16.3 8.5 18 6 21zM18 10c-2.5-3-3.5-4.2-3.5-5.5a3.5 3.5 0 017 0C21.5 5.8 20.5 7 18 10zM9 21h7a3 3 0 000-6h-2a3 3 0 010-6"/></symbol><symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 00-5.4 5L3 17.6 6.4 21l6.3-6.3a4 4 0 005-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></symbol><symbol id="i-calc" viewBox="0 0 24 24"><path d="M5 3h14v18H5zM8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/></symbol><symbol id="i-report" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 17h5"/></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M5 19c0-9 5-14 15-14 0 10-5 15-12 14M5 21c1-5 4-8 9-10"/></symbol><symbol id="i-gear" viewBox="0 0 24 24"><path d="M12 9a3 3 0 100 6 3 3 0 000-6zM12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-oil" viewBox="0 0 24 24"><path d="M12 3c4 5 6 8 6 11a6 6 0 01-12 0c0-3 2-6 6-11zM9 14a3 3 0 003 3"/></symbol><symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 5v14M12 5v14M16 5v14"/></symbol><symbol id="i-tire" viewBox="0 0 24 24"><path d="M12 3a9 9 0 100 18 9 9 0 000-18zM12 8a4 4 0 100 8 4 4 0 000-8zM12 3v5M12 16v5M3 12h5M16 12h5"/></symbol><symbol id="i-brake" viewBox="0 0 24 24"><path d="M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v5M12 16h.01"/></symbol><symbol id="i-spark" viewBox="0 0 24 24"><path d="M13 2L5 13h6l-1 9 9-12h-6z"/></symbol><symbol id="i-battery" viewBox="0 0 24 24"><path d="M3 7h18v12H3zM6 7V4h3v3M15 7V4h3v3M6 13h4M14 13h4M16 11v4"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0112 0v5l2 2H4zM10 21h4"/></symbol><symbol id="i-odo" viewBox="0 0 24 24"><path d="M3 8h18v8H3zM9 8v8M15 8v8"/></symbol></svg>
@@ -45,6 +45,7 @@
   <section id="tab-home" hidden>
     <div class="cluster">
       <div class="stage" id="stage">
+        <p class="stage-name" id="stageName"></p>
         <div class="stage-car" id="carView"></div>
         <div class="seg" id="viewBtns" role="group" aria-label="زاوية عرض السيارة"><button type="button" data-v="front">الأمام</button><button type="button" data-v="side">الجانب</button><button type="button" data-v="rear">الخلف</button></div>
       </div>
@@ -52,6 +53,7 @@
       <div class="dial eff"><div id="gEff"></div><p id="gEffText"></p></div>
     </div>
     <div class="row actions"><button type="button" data-tab="fuel">سجّل تعبئة</button><button type="button" class="ghost" id="odoBtn">حدّث العداد</button></div>
+    <p class="wait" id="quickNote" hidden></p>
     <div class="strip" id="quick"></div>
     <ul class="alerts" id="alerts"></ul>
     <div class="card" id="startCard"><h2>خطوات البداية</h2><ol class="list steps" id="steps"></ol><p class="hint">تريد رؤية الموقع ممتلئًا أولًا؟ <button type="button" class="link" id="demoBtn2">اعرض بيانات توضيحية</button></p></div>
@@ -76,8 +78,9 @@
     <div class="grid stats" id="stats"></div>
     <div class="card"><div class="bar-head"><h3 id="mainTitle">الاستهلاك</h3>
       <div class="controls"><div class="seg" id="chartView" role="group" aria-label="تقسيم الزمن"><button type="button" data-v="daily">يومي</button><button type="button" data-v="monthly">شهري</button><button type="button" data-v="period">كل فترة</button></div>
-      <div class="seg" id="chartMetric" role="group" aria-label="ما الذي نعرضه"><button type="button" data-v="kmpl">كم/لتر</button><button type="button" data-v="liters">لترات</button><button type="button" data-v="cost">تكلفة</button></div></div></div>
+      <div class="seg" id="chartMetric" role="group" aria-label="ما الذي نعرضه"><button type="button" data-v="kmpl">كم/لتر</button><button type="button" data-v="l100">لتر/100كم</button><button type="button" data-v="costKm">تكلفة الكم</button><button type="button" data-v="liters">اللترات</button><button type="button" data-v="cost">المصروف</button></div></div></div>
       <div class="chart" id="homeChart"></div><p class="hint" id="mainHint"></p></div>
+    <div class="card"><h3>آخر ثلاث فترات مقاسة</h3><table class="compact three"><thead id="last3Head"></thead><tbody id="last3"></tbody></table><p class="hint">الفترة من تعبئة كاملة إلى التي بعدها.</p></div>
     <div class="card"><div class="bar-head"><h3>مقارنة فترتين</h3><div class="controls"><label class="inline"><i class="key a"></i><select id="cmpA" aria-label="الفترة الأولى"></select></label><span class="muted">مقابل</span><label class="inline"><i class="key b"></i><select id="cmpB" aria-label="الفترة الثانية"></select></label></div></div>
       <div id="compare"></div></div>
     <div class="cols"><div class="card"><h3>تحليل FUEL GUARD</h3><p id="dashText"></p><button type="button" class="ghost" data-tab="analysis">التحليل الكامل</button></div>
@@ -146,8 +149,8 @@
     </form>
     <div class="card"><h2>تحليل الرحلات</h2><div class="scroll"><table><thead><tr><th>نوع الطريق</th><th>الرحلات</th><th>المسافة</th><th>النسبة</th><th>متوسط السرعة</th><th>لتر/100كم</th></tr></thead><tbody id="tripStats"></tbody></table></div>
       <p class="hint">عمود لتر/100كم من قراءات شاشة السيارة التي أدخلتها فقط.</p></div>
-    <div class="card"><h2>سجل الرحلات</h2><div class="scroll"><table class="stack"><thead><tr><th>التاريخ</th><th>الرحلة</th><th>المسار</th><th>الخط</th><th>كم</th><th>كم/س</th><th>اللترات</th><th>التكلفة</th><th>المصدر</th><th></th></tr></thead><tbody id="tripRecords"></tbody></table></div>
-      <p class="hint">«تقديري» يعني أن الحساب من متوسط استهلاكك العام، وليس قياسًا لهذه الرحلة.</p></div>
+    <div class="card"><h2>سجل الرحلات</h2><div class="scroll"><table class="stack"><thead><tr><th>التاريخ</th><th>الرحلة</th><th>المسار والخط</th><th>كم</th><th>المدة والسرعة</th><th>لتر/100كم</th><th>التكلفة</th><th>المصدر</th><th></th></tr></thead><tbody id="tripRecords"></tbody></table></div>
+      <p class="hint">«قراءة السيارة» تعني أنك أدخلت لتر/100كم من شاشة سيارتك. «تقديري» يعني أن الحساب من متوسط استهلاكك العام، وليس قياسًا لهذه الرحلة.</p></div>
   </section>
 
   <!-- الصيانة -->
@@ -164,12 +167,13 @@
         <label>التكلفة (<span class="cur">ريال</span>، اختياري)<input id="mCost" inputmode="decimal" autocomplete="off"></label>
         <label>الموعد القادم بعد كم كيلومتر؟ (اختياري)<input id="mKm" inputmode="numeric" autocomplete="off" placeholder="من دليل السيارة"></label>
         <label>أو بعد كم شهر؟ (اختياري)<input id="mMonths" inputmode="numeric" autocomplete="off" placeholder="من دليل السيارة"></label>
-        <label class="wide">ملاحظة (اختياري)<input id="mNote" maxlength="200" placeholder="مثال: نوع الزيت أو اسم الورشة"></label>
+        <label class="wide">ملاحظة (اختياري)<input id="mNote" maxlength="200" placeholder="مثال: اسم العمل إذا اخترت «أخرى»"></label>
       </div>
       <p class="hint">إذا حددت المسافة والمدة معًا، نبني التنبيه على الأقرب منهما.</p>
       <p class="form-error" id="servError" role="alert"></p>
       <div class="row"><button type="submit" id="servSave">حفظ الصيانة</button><button type="button" class="ghost" id="servCancel" hidden>إلغاء التعديل</button></div>
     </form>
+    <div class="card" id="servCostCard" hidden><h2>تكاليف الصيانة</h2><div class="grid" id="servTotals"></div><ul class="routes" id="servCosts"></ul></div>
     <div class="card"><h2>سجل الصيانة</h2><div class="scroll"><table class="stack"><thead><tr><th>التاريخ</th><th>البند</th><th>العداد</th><th>التكلفة</th><th>الموعد القادم</th><th>ملاحظة</th><th></th></tr></thead><tbody id="servRecords"></tbody></table></div></div>
   </section>
 
@@ -212,6 +216,7 @@
     </div>
     <h2 class="page" id="reportTitle">تقرير الاستهلاك</h2>
     <div class="grid stats" id="reportStats"></div>
+    <div class="card"><h3>الملخص التنفيذي</h3><ul class="list" id="repSummary"></ul></div>
     <div class="card" id="repCompareCard" hidden><h3 id="repCompareTitle"></h3><div id="repCompare"></div></div>
     <div class="cols"><div class="card"><h3>كفاءة الاستهلاك (كم/لتر)</h3><div class="chart" id="chEff"></div></div>
     <div class="card"><h3>تكلفة الكيلومتر (<span class="cur">ريال</span>)</h3><div class="chart" id="chCost"></div></div></div>
@@ -220,16 +225,21 @@
     <div class="card"><h3>ملخص شهري</h3><div class="scroll"><table class="stack"><thead><tr><th>الشهر</th><th>التعبئات</th><th>اللترات</th><th>المصروف</th><th>كم/لتر</th><th>التكلفة/كم</th></tr></thead><tbody id="monthRows"></tbody></table></div></div>
     <div class="card"><h3>تفاصيل الفترات المقاسة</h3><div class="scroll"><table class="stack"><thead><tr><th>من</th><th>إلى</th><th>كم</th><th>لتر</th><th>كم/لتر</th><th>لتر/100كم</th><th>التكلفة/كم</th><th>الحالة</th></tr></thead><tbody id="segRows"></tbody></table></div></div>
       <div class="card"><h3>الصيانة في هذه الفترة</h3><div class="scroll"><table class="stack"><thead><tr><th>التاريخ</th><th>البند</th><th>العداد</th><th>التكلفة</th><th>ملاحظة</th></tr></thead><tbody id="repServ"></tbody></table></div></div>
+    <details class="card"><summary>سجل التعبئات</summary><div class="scroll"><table class="stack"><thead><tr><th>التاريخ</th><th>العداد</th><th>اللترات</th><th>سعر اللتر</th><th>التكلفة</th><th>التعبئة</th><th>كم/لتر</th></tr></thead><tbody id="repFills"></tbody></table></div></details>
+    <details class="card"><summary>سجل الرحلات</summary><div class="scroll"><table class="stack"><thead><tr><th>التاريخ</th><th>الرحلة</th><th>الطريق</th><th>كم</th><th>المدة</th><th>لتر/100كم</th><th>التكلفة</th><th>المصدر</th></tr></thead><tbody id="repTrips"></tbody></table></div></details>
   </section>
 
   <!-- 6) التوفير -->
   <section id="tab-advice" hidden>
-    <h2 class="page">توصيات عملية</h2>
-    <p class="hint">هذه خطوات للتجربة وليست وعودًا بالتوفير. الأثر الحقيقي هو ما تقيسه على سيارتك.</p>
-    <div id="recs"></div>
+    <h2 class="page">التوفير</h2>
+    <div class="grid stats" id="saveStats"></div>
+    <div class="card"><div class="bar-head"><h3>المقارنة بين الأشهر</h3><div class="controls"><div class="seg" id="saveMetric" role="group" aria-label="ما الذي نقارنه"><button type="button" data-v="spent">المصروف</button><button type="button" data-v="cost100">تكلفة 100 كم</button></div></div></div>
+      <div class="chart" id="saveChart"></div><p class="hint">قد ينخفض المصروف لأنك قُدت أقل فقط. تكلفة 100 كم أعدل في المقارنة، لكنها تتأثر بسعر اللتر.</p></div>
+    <div class="card" id="saveCompareCard" hidden><h3 id="saveCompareTitle"></h3><div id="saveCompare"></div></div>
     <form class="card" id="expForm" novalidate>
       <h2>قِس أثر أي تغيير</h2>
       <p class="hint">غيّر شيئًا واحدًا فقط، مثل ضغط الإطارات، وسجّله هنا. نقارن 3 فترات على الأقل قبله و3 بعده.</p>
+      <div class="row chips"><button type="button" class="small ghost" data-exp="ضبط ضغط الإطارات">ضغط الإطارات</button><button type="button" class="small ghost" data-exp="قيادة أهدأ">أسلوب القيادة</button></div>
       <div class="grid">
         <label>ما الذي غيّرته؟<input id="eName" maxlength="80" placeholder="مثال: ضبط الإطارات"></label>
         <label>التاريخ<input type="date" id="eDate"></label>
@@ -239,6 +249,9 @@
       <button type="submit">بدء القياس</button>
     </form>
     <div id="experiments"></div>
+    <h2 class="sub">توصيات عملية</h2>
+    <p class="hint">هذه خطوات للتجربة وليست وعودًا بالتوفير. الأثر الحقيقي هو ما تقيسه على سيارتك.</p>
+    <div id="recs"></div>
   </section>
 
   <!-- 7) الإعدادات -->
@@ -265,7 +278,7 @@
       <p class="muted" id="backupInfo"></p>
       <div class="row">
         <button type="button" id="exportBtn">تصدير نسخة احتياطية</button>
-        <button type="button" class="ghost" id="importBtn">استيراد نسخة</button>
+        <button type="button" class="ghost" id="importBtn">استعادة من ملف</button>
         <input type="file" id="importFile" accept=".json,application/json" hidden>
       </div>
       <details><summary>النسخ التلقائية</summary><ul class="list" id="backupList"></ul></details>
@@ -292,18 +305,18 @@
 </div><button type="button" class="ghost" id="moreClose">إغلاق</button></dialog>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 
-<!-- الترتيب مهم: الأدوات أولًا ثم من يستخدمها. الرقم v=4 يضمن وصول أحدث نسخة عند التحديث -->
-<script src="js/utils.js?v=6"></script>
-<script src="js/storage.js?v=6"></script>
-<script src="js/analysis.js?v=6"></script>
-<script src="js/insights.js?v=6"></script>
-<script src="js/car.js?v=6"></script>
-<script src="js/charts.js?v=6"></script>
-<script src="js/gauges.js?v=6"></script>
-<script src="js/obd.js?v=6"></script>
-<script src="js/cloud.js?v=6"></script>
-<script src="js/pdf.js?v=6"></script>
-<script src="js/xlsx.js?v=6"></script>
-<script src="js/app.js?v=6"></script>
+<!-- الترتيب مهم: الأدوات أولًا ثم من يستخدمها. الرقم بعد v= يضمن وصول أحدث نسخة عند التحديث -->
+<script src="js/utils.js?v=7"></script>
+<script src="js/storage.js?v=7"></script>
+<script src="js/analysis.js?v=7"></script>
+<script src="js/insights.js?v=7"></script>
+<script src="js/car.js?v=7"></script>
+<script src="js/charts.js?v=7"></script>
+<script src="js/gauges.js?v=7"></script>
+<script src="js/obd.js?v=7"></script>
+<script src="js/cloud.js?v=7"></script>
+<script src="js/pdf.js?v=7"></script>
+<script src="js/xlsx.js?v=7"></script>
+<script src="js/app.js?v=7"></script>
 </body>
 </html>

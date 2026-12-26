@@ -54,14 +54,19 @@
     }
 
     function table(t) {
-      const cw = (W - 2 * M) / t.heads.length;
-      const head = () => { c.fillStyle = PALE; c.fillRect(M, y - 4, W - 2 * M, 40); t.heads.forEach((s, i) => text(s, W - M - cw * i - 10, y + 23, { size: 18, bold: true, color: SOFT })); y += 40; };
+      const ws = t.widths || t.heads.map(() => 1), total = ws.reduce((a, b) => a + b, 0), cw = ws.map((w) => (w / total) * (W - 2 * M));
+      const at = cw.map((_, i) => W - M - cw.slice(0, i).reduce((a, b) => a + b, 0) - 10);
+      // النص الأطول من عموده يُقص بنقاط حتى لا يتداخل مع العمود المجاور
+      const fit = (s, i) => { c.font = "400 18px " + FONT; if (c.measureText(s).width <= cw[i] - 14) return s; while (s && c.measureText(s + "…").width > cw[i] - 14) s = s.slice(0, -1); return s + "…"; };
+      const head = () => { c.fillStyle = PALE; c.fillRect(M, y - 4, W - 2 * M, 40); t.heads.forEach((s, i) => text(s, at[i], y + 23, { size: 17, bold: true, color: SOFT })); y += 40; };
       need(150); text(t.title, W - M, y + 10, { size: 26, bold: true }); y += 36;
       if (!t.rows.length) { text("لا توجد بيانات في هذه الفترة.", W - M, y + 20, { color: SOFT }); y += 70; return; }
       head();
-      t.rows.forEach((r) => { if (need(38)) head(); r.forEach((s, i) => text(String(s), W - M - cw * i - 10, y + 25, { size: 18 })); y += 38; rule(M, W - M, y); });
+      t.rows.forEach((r) => { if (need(38)) head(); r.forEach((s, i) => text(fit(String(s), i), at[i], y + 25, { size: 18 })); y += 38; rule(M, W - M, y); });
+      if (t.note) { need(40); text(t.note, W - M, y + 26, { size: 18, color: SOFT }); y += 30; }
       y += 50;
     }
+    const paragraphs = (list) => list.forEach((n) => { c.font = "400 21px " + FONT; wrap(n, W - 2 * M).forEach((l) => { need(34); text(l, W - M, y, { size: 21 }); y += 34; }); y += 8; });
 
     newPage();
     c.fillStyle = "#0a0e14"; c.fillRect(0, 0, W, 190);
@@ -78,9 +83,10 @@
       text(s[0], x - 16, y + 34, { size: 19, color: SOFT }); text(s[1], x - 16, y + 76, { size: 29, bold: true }); if (s[2]) text(s[2], x - 16, y + 110, { size: 17, color: SOFT });
     });
     y += 180;
+    text("الملخص التنفيذي", W - M, y + 10, { size: 26, bold: true }); y += 50; paragraphs(model.summary); y += 24;
     model.charts.forEach(chart);
     need(130); text("التغيرات غير الطبيعية", W - M, y + 10, { size: 26, bold: true }); y += 50;
-    model.notes.forEach((n) => { c.font = "400 21px " + FONT; wrap(n, W - 2 * M).forEach((l) => { need(34); text(l, W - M, y, { size: 21 }); y += 34; }); y += 8; });
+    paragraphs(model.notes);
     y += 30;
     model.tables.forEach(table);
     pages.forEach((cv, i) => { c = cv.getContext("2d"); text(i + 1 + " / " + pages.length, W / 2, H - 40, { size: 18, color: SOFT, align: "center", dir: "ltr" }); });

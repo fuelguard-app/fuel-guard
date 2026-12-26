@@ -215,7 +215,7 @@
       const n = normalize(o);
       if (LISTS.every((k) => !n.data[k].length))
         return { ok: false, error: "لا توجد سجلات صالحة في الملف." };
-      return { ok: true, data: n.data, skipped: n.skipped };
+      return { ok: true, data: n.data, skipped: n.skipped, hasSettings: !!o.settings };
     }
 
     // دمج: يضيف الجديد فقط، ولا يستبدل سجلًا موجودًا عندك.
