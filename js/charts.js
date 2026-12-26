@@ -21,11 +21,12 @@
     return out;
   }
 
-  /* opts: { type:"line"|"bar", points:[{label,value,flag,tip:[..]}], digits, ref:{name,value}, title } */
+  /* opts: { type:"line"|"bar", points:[{label,value,flag,tip:[..]}] (value = null تعني لا قياس، فيُترك مكانها فارغًا), color:"blue"|"green", dots, digits, ref:{name,value}, title } */
   function draw(box, opts) {
     box.textContent = "";
     const pts = opts.points;
-    if (pts.length < (opts.type === "line" ? 2 : 1)) {
+    const known = pts.filter((p) => p.value != null);
+    if (known.length < (opts.type === "line" ? 2 : 1)) {
       const p = document.createElement("p");
       p.className = "empty";
       p.textContent = opts.empty || "لا توجد بيانات كافية لهذا الرسم في الفترة المختارة.";
@@ -33,7 +34,7 @@
       return;
     }
     const W = Math.max(280, box.clientWidth || 600), H = 240, m = { t: 26, r: 50, b: 30, l: 18 };
-    const vals = pts.map((p) => p.value).concat(opts.ref ? [opts.ref.value] : []);
+    const vals = known.map((p) => p.value).concat(opts.ref ? [opts.ref.value] : []);
     const top = Math.max(...vals), low = Math.min(...vals);
     const ticks = niceTicks(opts.type === "bar" ? 0 : Math.max(0, low - (top - low || top * 0.1) * 0.25), top);
     const y0 = ticks[0], y1 = ticks[ticks.length - 1];
@@ -44,7 +45,7 @@
     const f = (v) => FG.utils.fmt(v, opts.digits || 0);
     const tickDigits = Math.min(3, ...[0, 1, 2, 3].filter((d) => ticks.every((t) => Math.abs(+t.toFixed(d) - t) < 1e-6)));
 
-    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", height: H, role: "group", "aria-label": opts.title });
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", height: H, role: "group", "aria-label": opts.title, class: opts.color || "green" });
     ticks.forEach((t) => {
       svg.append(el("line", { x1: m.l, x2: W - m.r, y1: y(t), y2: y(t), class: "grid-line" }));
       svg.append(el("text", { x: W - m.r + 8, y: y(t) + 4, class: "tick", "text-anchor": "start" }, FG.utils.fmt(t, tickDigits)));
@@ -55,6 +56,7 @@
     });
 
     if (opts.type === "bar") pts.forEach((p, i) => {
+      if (p.value == null) return;
       const w = Math.min(24, band - 2), h = Math.max(0, y(y0) - y(p.value)), r = Math.min(4, h, w / 2), X = x(i) - w / 2, Y = y(p.value);
       svg.append(el("path", { d: `M${X},${Y + h}V${Y + r}Q${X},${Y} ${X + r},${Y}H${X + w - r}Q${X + w},${Y} ${X + w},${Y + r}V${Y + h}Z`, class: "bar", "data-i": i }));
     });
@@ -63,8 +65,14 @@
       svg.append(el("text", { x: W - m.r, y: 13, class: "ref-text", "text-anchor": "end" }, "- - " + opts.ref.name + ": " + f(opts.ref.value)));
     }
     if (opts.type === "line") {
-      svg.append(el("path", { d: pts.map((p, i) => (i ? "L" : "M") + x(i) + "," + y(p.value)).join(""), class: "line" }));
+      const runs = []; // كل مجموعة متصلة من القياسات خط مستقل، فلا نصل بين نقطتين بينهما فراغ
+      pts.forEach((p, i) => { if (p.value == null) return; if (i && pts[i - 1].value != null) runs[runs.length - 1].push(i); else runs.push([i]); });
+      runs.forEach((r) => {
+        const d = r.map((i, k) => (k ? "L" : "M") + x(i) + "," + y(pts[i].value)).join("");
+        svg.append(el("path", { d: d + `L${x(r[r.length - 1])},${y(y0)}L${x(r[0])},${y(y0)}Z`, class: "area" }), el("path", { d, class: "line" }));
+      });
       pts.forEach((p, i) => {
+        if (p.value == null || (opts.dots === false && !p.flag)) return;
         // الفترات غير الطبيعية تظهر كمعيّن بلون مختلف: الشكل واللون معًا
         const X = x(i), Y = y(p.value);
         svg.append(p.flag
@@ -95,6 +103,7 @@
     const hide = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); svg.querySelectorAll(".bar.on").forEach((n) => n.classList.remove("on")); };
     // مساحة لمس واسعة لكل نقطة، وتعمل أيضًا بلوحة المفاتيح
     pts.forEach((p, i) => {
+      if (p.value == null) return;
       const w = opts.type === "bar" ? band : (pw - 24) / (pts.length - 1);
       const hit = el("rect", { x: x(i) - w / 2, y: m.t, width: w, height: ph, class: "hit", tabindex: 0, role: "img",
         "aria-label": (p.full || p.label) + ": " + f(p.value) + " " + (opts.unit || "") });

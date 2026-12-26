@@ -1,7 +1,7 @@
 /* اختبارات آلية للمعادلات والحفظ. التشغيل: node tests/run-tests.js */
 const assert = require("node:assert/strict");
-["utils", "storage", "analysis", "obd", "cloud"].forEach((f) => require("../js/" + f + ".js"));
-const { utils: U, storage: S, analysis: A, obd: O, cloud: K } = globalThis.FG;
+["utils", "storage", "analysis", "insights", "obd", "cloud", "xlsx", "car"].forEach((f) => require("../js/" + f + ".js"));
+const { utils: U, storage: S, analysis: A, obd: O, cloud: K, insights: I, xlsx: X, car: C } = globalThis.FG;
 let n = 0;
 const test = (name, fn) => { fn(); n++; console.log("✓ " + name); };
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, a + " != " + b);
@@ -113,6 +113,56 @@ test("الفرق والتطبيق: يمس السجل المتغير فقط", () 
   assert.deepEqual(S.apply(other, ops).fills.map((f) => [f.id, f.liters]), [["f85000", 41], ["f86000", 40]]);
 });
 
+const D = (x) => ({ ...S.defaults(), ...x, settings: { ...S.defaults().settings, ...(x.settings || {}) } });
+const MT = (x) => ({ id: "m" + Math.random().toString(36).slice(2), type: "oil", date: "2026-01-01", odometer: 85000, cost: 200, nextKm: null, nextMonths: null, note: "", ...x });
+test("بيانات الإصدار 2 تُقرأ كاملة بعد الترقية", () => {
+  const v2 = { app: "fuel-guard", version: 2, fills: [F(85000, 40)], trips: [{ id: "t1", date: day(1), name: "x", km: 10, type: "city" }], experiments: [], settings: { carName: "Mazda 6", carYear: "2021", engine: "na", tankLiters: 62, currency: "ريال", lastExport: "" } };
+  const b = memory({ [S.KEY]: JSON.stringify(v2) }), r = S.create(b).load();
+  assert.ok(!r.notice); assert.equal(r.data.fills.length, 1); assert.equal(r.data.trips[0].from, ""); assert.deepEqual(r.data.maintenance, []); assert.equal(r.data.settings.engine, "na"); assert.equal(b.m[S.KEY], JSON.stringify(v2));
+});
+test("مؤشر الوقود: تقدير صحيح، ومجهول عند نقص البيانات", () => {
+  const L = (x, k = 12) => I.fuelLevel(D(x), k);
+  assert.equal(L({ fills: [] }).known, false); assert.equal(L({ fills: [F(85000, 40)] }, null).known, false);
+  near(L({ fills: [F(85000, 40)] }).percent, 100);
+  near(L({ fills: [F(85000, 40)], settings: { odo: { value: 85240, date: day(1) } } }).liters, 42);
+  near(L({ fills: [F(85000, 40), F(85240, 10, { full: false })] }).liters, 52);
+  assert.equal(L({ fills: [F(85000, 40)], settings: { odo: { value: 87000, date: day(1) } } }).known, false);
+  assert.equal(L({ fills: [F(85000, 40), F(85240, 10, { full: false, missed: true })] }).known, false);
+});
+test("التوزيع اليومي يساوي مجموع الفترات، والأيام غير المغطاة فارغة", () => {
+  const seg = A.buildSegments(series([12, 12, 11])), d = I.daily(seg, "2025-12-25", "2026-02-10");
+  near(d.reduce((s, x) => s + x.liters, 0), seg.reduce((s, x) => s + x.liters, 0)); assert.equal(d[0].liters, null); assert.equal(d.at(-1).km, null);
+});
+test("حدود الأشهر ونهاية فبراير", () => {
+  assert.deepEqual(I.monthRange("2028-02"), { from: "2028-02-01", to: "2028-02-29" }); assert.equal(I.addMonths("2026-08-31", 6), "2027-02-28"); assert.equal(I.addDays("2026-12-31", 1), "2027-01-01");
+});
+test("مقارنة فترتين", () => {
+  const d = D({ fills: series([10, 10, 12, 12]) }), seg = A.buildSegments(d.fills), r = I.compare(d, seg, { from: day(3), to: day(4) }, { from: day(1), to: day(2) });
+  const k = r.find((x) => x.key === "kmpl"); near(k.a, 12); near(k.b, 10); assert.equal(k.tone, "good"); assert.equal(r.find((x) => x.key === "costKm").tone, "good");
+  assert.equal(I.compare(d, seg, { from: day(3), to: day(4) }, { from: "2020-01-01", to: "2020-01-31" })[0].change, null);
+});
+test("تجميع الرحلات حسب الوجهة والخط", () => {
+  const t = (x) => ({ date: day(0), km: 100, type: "highway", from: "الرياض", to: "الدمام", road: "طريق الدمام", lPer100: null, ...x });
+  const g = I.groupTrips([t({}), t({ lPer100: 7 }), t({ from: "", to: "", road: "" })], "route", 12.5, [F(85000, 40)]);
+  assert.equal(g[0].n, 2); near(g[0].cost, 16 + 14); assert.equal(g.at(-1).name, "غير محدد"); assert.equal(I.groupTrips([t({})], "city", null, [])[0].unknown, 1);
+});
+test("الصيانة: لا موعد دون تحديده، والتنبيه بالمسافة أو المدة أيهما أسبق", () => {
+  const st = (m, odo = 85000, today = "2026-01-02") => I.maintenance(D({ maintenance: m, settings: { odo: { value: odo, date: today } } }), today).find((x) => x.type === "oil");
+  assert.equal(st([]).state, "none"); assert.equal(st([MT({})]).state, "noplan");
+  const p = [MT({ nextKm: 10000, nextMonths: 6 })];
+  assert.equal(st(p, 90000).state, "ok"); assert.equal(st(p, 94500).state, "soon"); assert.equal(st(p, 95000).state, "overdue"); assert.equal(st(p, 86000, "2026-07-01").state, "overdue"); assert.equal(st(p, 86000, "2026-06-20").state, "soon");
+  assert.equal(st([...p, MT({ date: "2026-05-01", odometer: 95100, nextKm: 10000 })], 95200, "2026-05-02").state, "ok");
+});
+test("تطبيق التغييرات والدمج يشملان الصيانة", () => {
+  const a = D({}), b = D({ maintenance: [MT({ id: "m1" })] }); assert.deepEqual(S.apply(a, S.diff(a, b)), b);
+  const m = S.create(memory()).merge(b, D({ maintenance: [MT({ id: "zz" }), MT({ id: "m2", type: "tires" })] })); assert.equal(m.data.maintenance.length, 2);
+});
+test("ملف Excel ورسوم السيارة تُنشأ", () => {
+  const z = Buffer.concat(X.create([{ name: "تجربة", heads: ["أ", "ب"], rows: [["<x>&", 12.5], [null, 3]] }]));
+  require("node:fs").writeFileSync(require("node:path").join(require("node:os").tmpdir(), "fg-test.xlsx"), z); assert.equal(z.readUInt32LE(0), 0x04034b50);
+  Object.values(C.views).forEach((v) => assert.ok(!/undefined|NaN/.test(v())));
+});
+
 // قاعدة سحابية وهمية بنفس سلوك claude.ai الموثق، يشترك فيها أكثر من جهاز
 function fakeDb(o = {}) {
   const docs = new Map(), subs = new Set(), st = { fail: 0, code: "unavailable", writes: 0 };
@@ -157,10 +207,10 @@ const testA = async (name, fn) => { await fn(); n++; console.log("✓ " + name);
     assert.equal((await a.store.save(a.data, plus(a.data, F(85500, 40)), true)).ok, false); await tick(); assert.equal(a.data.fills.length, 1);
   });
   await testA("سحابة: نسخة قبل المسح ثم استعادتها كاملة", async () => {
-    const db = fakeDb(), a = await device(db), big = S.defaults();
+    const db = fakeDb(), a = await device(db), big = S.defaults(); big.maintenance.push(MT({ id: 'm1' }));
     for (let i = 0; i < 900; i++) big.fills.push({ ...F(85000 + i * 500, 40), date: "2026-01-01", note: "ملاحظة عربية " + i });
     assert.ok((await a.store.save(a.data, big)).ok); await tick(); const saved = a.data;
-    assert.equal(saved.fills.length, 900);
+    assert.equal(saved.fills.length, 900); assert.equal(saved.maintenance.length, 1);
     assert.ok((await a.store.save(saved, S.defaults(), true)).ok); await tick(); assert.equal(a.data.fills.length, 0);
     const [h] = await a.store.listBackups(); assert.ok(h.parts > 1); assert.deepEqual(await a.store.getBackup(h.id), saved);
     assert.ok([...db.docs.values()].every((v) => Buffer.byteLength(JSON.stringify(v)) < 256 * 1024));

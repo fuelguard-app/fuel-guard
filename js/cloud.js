@@ -5,7 +5,7 @@
   "use strict";
   const FG = (root.FG = root.FG || {});
   const S = FG.storage, U = FG.utils;
-  const KINDS = ["fills", "trips", "experiments"];
+  const KINDS = S.LISTS;
   const MAX_BACKUPS = 10, PART = 60000;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 

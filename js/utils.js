@@ -44,7 +44,7 @@
   }
 
   // يعزل التاريخ داخل الجملة العربية حتى لا يظهر مقلوبًا (02-11-2026 بدل 2026-11-02)
-  const bidi = (s) => String(s).replace(/\d{4}-\d{2}-\d{2}/g, "\u2066$&\u2069");
+  const bidi = (s) => String(s).replace(/\b\d{4}-\d{2}(-\d{2})?\b/g, "\u2066$&\u2069");
 
   function uid() {
     return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 9);

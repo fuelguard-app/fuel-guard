@@ -11,8 +11,10 @@
   const BACKUPS = "fuelGuard.backups";
   const CORRUPT = "fuelGuard.corrupt";
   const OLD_KEY = "fuelData"; // مفتاح النسخة الأولى
-  const VERSION = 2;
+  const VERSION = 3; // 3: أضاف الصيانة وتفاصيل الطريق. بيانات الإصدار 2 تُقرأ كما هي
   const MAX_BACKUPS = 7;
+
+  const LISTS = ["fills", "trips", "experiments", "maintenance"];
 
   function defaults() {
     return {
@@ -21,7 +23,8 @@
       fills: [],
       trips: [],
       experiments: [],
-      settings: { carName: "Mazda 6", carYear: "2021", engine: "", tankLiters: 62, currency: "ريال", lastExport: "" },
+      maintenance: [],
+      settings: { carName: "Mazda 6", carYear: "2021", engine: "", tankLiters: 62, currency: "ريال", lastExport: "", color: "red", odo: null },
     };
   }
 
@@ -47,6 +50,7 @@
       id: safeId(t.id), date: t.date, name: text(t.name, 80), km: pos(t.km),
       startOdo: optional(t.startOdo), endOdo: optional(t.endOdo), minutes: optional(t.minutes),
       lPer100: optional(t.lPer100), type: ["city", "highway", "mixed"].includes(t.type) ? t.type : "mixed",
+      from: text(t.from, 40), to: text(t.to, 40), road: text(t.road, 60),
       source: t.source === "obd" ? "obd" : "manual", // جاهز لرحلات OBD-II مستقبلًا
     };
   }
@@ -55,11 +59,20 @@
     return { id: safeId(e.id), name: text(e.name, 80), date: e.date, odometer: pos(e.odometer) };
   }
 
+  const SERVICE = ["oil", "oilFilter", "airFilter", "cabinFilter", "tireRotate", "tirePressure", "tires", "brakes", "sparkPlugs", "brakeFluid", "coolant", "battery", "other"];
+  function cleanService(m) {
+    if (!m || !U.isDate(m.date) || !(pos(m.odometer) > 0)) return null;
+    return {
+      id: safeId(m.id), type: SERVICE.includes(m.type) ? m.type : "other", date: m.date, odometer: pos(m.odometer),
+      cost: optional(m.cost), nextKm: optional(m.nextKm), nextMonths: optional(m.nextMonths), note: text(m.note),
+    };
+  }
+
   /* الفرق بين نسختين كقائمة عمليات صغيرة. نحفظ السجل الذي تغيّر فقط،
      فلا يمسح تعديلٌ من جهازٍ ما أُضيف من جهاز آخر. value=null تعني الحذف. */
   function diff(prev, next) {
     const ops = [], same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-    ["fills", "trips", "experiments"].forEach((kind) => {
+    LISTS.forEach((kind) => {
       const old = new Map(prev[kind].map((x) => [x.id, x])), now = new Map(next[kind].map((x) => [x.id, x]));
       now.forEach((x, id) => { if (!old.has(id) || !same(old.get(id), x)) ops.push({ kind, id, value: x }); });
       old.forEach((x, id) => { if (!now.has(id)) ops.push({ kind, id, value: null }); });
@@ -87,12 +100,15 @@
     out.fills = list(raw.fills, cleanFill).sort((a, b) => a.odometer - b.odometer);
     out.trips = list(raw.trips, cleanTrip);
     out.experiments = list(raw.experiments, cleanExperiment);
+    out.maintenance = list(raw.maintenance, cleanService);
     const s = raw.settings || {};
     out.settings = {
       carName: text(s.carName, 40) || "Mazda 6", carYear: text(s.carYear, 10),
       engine: ["na", "turbo"].includes(s.engine) ? s.engine : "",
       tankLiters: optional(s.tankLiters) || 62, currency: text(s.currency, 12) || "ريال",
       lastExport: U.isDate(s.lastExport) ? s.lastExport : "",
+      color: /^[a-z]{1,12}$/.test(s.color) ? s.color : "red",
+      odo: s.odo && pos(s.odo.value) > 0 && U.isDate(s.odo.date) ? { value: pos(s.odo.value), date: s.odo.date } : null,
     };
     return { data: out, skipped };
   }
@@ -196,7 +212,7 @@
       if (!looksValid(o)) return { ok: false, error: "الملف لا يحتوي على بيانات تعبئة." };
       if (o.version > VERSION) return { ok: false, error: "الملف من إصدار أحدث من البرنامج." };
       const n = normalize(o);
-      if (!n.data.fills.length && !n.data.trips.length && !n.data.experiments.length)
+      if (LISTS.every((k) => !n.data[k].length))
         return { ok: false, error: "لا توجد سجلات صالحة في الملف." };
       return { ok: true, data: n.data, skipped: n.skipped };
     }
@@ -212,6 +228,7 @@
       add("fills", (x, y) => x.odometer === y.odometer);
       add("trips", (x, y) => x.date === y.date && x.km === y.km && x.name === y.name);
       add("experiments", (x, y) => x.name === y.name && x.odometer === y.odometer);
+      add("maintenance", (x, y) => x.type === y.type && x.odometer === y.odometer);
       out.fills.sort((a, b) => a.odometer - b.odometer);
       return { data: out, added, ignored };
     }
@@ -219,6 +236,6 @@
     return { load, save, parseImport, merge, readBackups };
   }
 
-  FG.storage = { create, defaults, normalize, diff, apply, KEY, BACKUPS, OLD_KEY, CORRUPT };
+  FG.storage = { create, defaults, normalize, diff, apply, LISTS, SERVICE, KEY, BACKUPS, OLD_KEY, CORRUPT };
   if (typeof module !== "undefined") module.exports = FG;
 })(typeof window !== "undefined" ? window : globalThis);

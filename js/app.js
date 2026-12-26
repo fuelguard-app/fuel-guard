@@ -2,7 +2,7 @@
    الدورة دائمًا واحدة: المستخدم يغيّر شيئًا ← commit() تحفظه ← render() تعيد رسم الشاشة. */
 (function () {
   "use strict";
-  const { utils: U, storage: S, analysis: A, charts: C, obd: O, cloud, pdf } = window.FG;
+  const { utils: U, storage: S, analysis: A, charts: C, obd: O, cloud, pdf, insights: I, car: CAR, gauges: G, xlsx } = window.FG;
   const $ = (id) => document.getElementById(id);
   const val = (id) => $(id).value.trim();
   const num = (id) => U.parseNum($(id).value);
@@ -28,10 +28,15 @@
   let data = loaded.data;
   let notice = loaded.notice ? { text: loaded.notice, error: loaded.error } : null;
   let realData = null; // تحمل بياناتك الحقيقية أثناء عرض البيانات التوضيحية
-  let editFill = null, editTrip = null, tab = "home", saving = false, setDirty = false;
+  let editFill = null, editTrip = null, editServ = null, tab = "home", saving = false, setDirty = false;
 
   const STATUS = { learning: "يتعلم", short: "فترة قصيرة", suspect: "راجع الإدخال", low: "أقل من المعتاد", high: "أعلى من المعتاد", normal: "طبيعي" };
   const TYPES = { city: "مدينة", highway: "طريق سريع", mixed: "مختلط" };
+  const DUE = { overdue: "حان الموعد", soon: "اقترب الموعد", ok: "ضمن الموعد", noplan: "بلا موعد", none: "غير مسجل" };
+  const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+  const monthName = (m) => MONTHS[+m.slice(5) - 1] + " " + m.slice(0, 4);
+  const servName = (t) => I.TYPES[t][0];
+  const ui = { view: "side", chartView: "period", chartMetric: "kmpl", groupBy: "route" }; // اختيارات العرض فقط، ولا تُحفظ مع بياناتك
   const cur = () => data.settings.currency;
   const money = (n, d = 2) => (n == null ? "—" : U.fmt(n, d) + " " + cur());
 
@@ -42,6 +47,12 @@
     kids.flat().forEach((k) => k != null && n.append(typeof k === "string" ? U.bidi(k) : k));
     return n;
   }
+  function icon(name) {
+    const NS = "http://www.w3.org/2000/svg", s = document.createElementNS(NS, "svg"), u = document.createElementNS(NS, "use");
+    s.setAttribute("class", "ic"); s.setAttribute("aria-hidden", "true"); u.setAttribute("href", "#i-" + name); s.append(u); return s;
+  }
+  const meter = (share) => { const i = h("i"); i.style.width = Math.max(1.5, Math.min(100, share * 100)) + "%"; return h("div", { class: "meter", "aria-hidden": "true" }, i); };
+  const option = (v, t) => h("option", { value: v }, t);
   const fill = (id, ...kids) => $(id).replaceChildren(...kids.flat());
   const badge = (s) => h("span", { class: "badge " + s }, STATUS[s]);
   const row = (cells) => h("tr", {}, cells.map((c) => h("td", {}, c)));
@@ -102,12 +113,12 @@
     $("sync").dataset.state = saving || stale || phase === "loading" ? "wait" : phase === "blocked" ? "bad" : "ok";
   }
 
-  const TABS = ["home", "dash", "fuel", "analysis", "trips", "calc", "reports", "advice", "car"];
+  const TABS = ["home", "dash", "fuel", "analysis", "trips", "maint", "calc", "reports", "advice", "car"];
   function openTab(name, keepScroll) {
     tab = TABS.includes(name) ? name : "home";
     setDirty = false;
     document.querySelectorAll("#tabs button, #more button").forEach((b) => (b.dataset.tab === tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
-    $("moreBtn").classList.toggle("on", ["trips", "calc", "reports", "advice", "car"].includes(tab));
+    $("moreBtn").classList.toggle("on", ["maint", "analysis", "calc", "reports", "advice", "car"].includes(tab));
     if (location.hash.slice(1) !== tab && !(tab === "home" && !location.hash)) location.hash = tab; // ليعمل زر الرجوع
     render(); renderBackups();
     if (!keepScroll) window.scrollTo(0, 0);
@@ -123,7 +134,10 @@
     const s = A.summary(data);
     $("carLabel").textContent = data.settings.carName + (data.settings.carYear ? " | " + data.settings.carYear : "");
     document.querySelectorAll(".cur").forEach((n) => (n.textContent = cur()));
-    ({ home: renderHome, dash: renderDash, fuel: renderFuel, analysis: renderAnalysis, trips: renderTrips, calc: renderCalc, reports: renderReports, advice: renderAdvice, car: renderSettings })[tab](s);
+    const due = I.maintenance(data, U.localDate()).some((x) => x.state === "overdue");
+    document.querySelectorAll('#tabs [data-tab="maint"], #moreBtn').forEach((b) => b.classList.toggle("due", due));
+    document.querySelectorAll(".seg").forEach((g) => { const k = g.id === "viewBtns" ? "view" : g.id; g.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(ui[k] === b.dataset.v))); });
+    ({ maint: renderMaint, home: renderHome, dash: renderDash, fuel: renderFuel, analysis: renderAnalysis, trips: renderTrips, calc: renderCalc, reports: renderReports, advice: renderAdvice, car: renderSettings })[tab](s);
   }
 
   function renderBanners() {
@@ -149,16 +163,88 @@
 
   function renderHome(s) {
     const lastFill = data.fills[data.fills.length - 1], measured = s.segments.length;
-    $("quick").hidden = !lastFill;
-    if (lastFill) fill("quick",
-      stat("متوسط الاستهلاك", s.kmpl ? U.fmt(s.kmpl, 2) + " كم/لتر" : "—", s.last ? "آخر فترة: " + U.fmt(s.last.kmpl, 2) : "ينتظر تعبئة كاملة ثانية"),
-      stat("تكلفة الكيلومتر", money(s.costKm, 3), "تكلفة 100 كم: " + money(s.cost100)),
-      stat("آخر تعبئة", lastFill.date, U.fmt(lastFill.liters, 1) + " لتر عند " + U.fmt(lastFill.odometer) + " كم"));
+    renderCar(); renderGauges(s);
+    const now = U.localDate(), spent = I.within(data.fills, I.monthRange(now.slice(0, 7))).reduce((a, f) => a + f.liters * f.price, 0);
+    fill("quick",
+      stat("متوسط الاستهلاك", s.kmpl ? U.fmt(s.kmpl, 2) + " كم/لتر" : "—", s.last ? "آخر فترة: " + U.fmt(s.last.kmpl, 2) : lastFill ? "ينتظر تعبئة كاملة ثانية" : "ينتظر أول تعبئة"),
+      stat("وقود هذا الشهر", lastFill ? money(spent) : "—", s.costKm ? "كل كيلومتر: " + money(s.costKm, 3) : "تكلفة الكيلومتر تظهر بعد القياس"),
+      stat("المسافة المقطوعة", lastFill ? U.fmt(s.distance) + " كم" : "—", "منذ أول تعبئة مسجلة"),
+      stat("آخر تعبئة", lastFill ? lastFill.date : "—", lastFill ? U.fmt(lastFill.liters, 1) + " لتر، " + money(lastFill.liters * lastFill.price) : "لم تُسجل بعد"));
+    fill("alerts", I.maintenance(data, now).filter((x) => x.state === "overdue" || x.state === "soon").map((x) =>
+      h("li", { class: x.state }, icon("bell"), h("span", {}, h("b", {}, servName(x.type) + ": " + DUE[x.state]), h("br"), remaining(x)), btn("سجّلها", () => startServ(x.type), "", "سجّل " + servName(x.type)))));
     const full = data.fills.filter((f) => f.full).length;
     const steps = [["اختر نوع محرك سيارتك", !!data.settings.engine, "car"], ["سجّل أول تعبئة كاملة", full >= 1, "fuel"], ["سجّل تعبئة كاملة ثانية ليظهر أول قياس", measured >= 1, "fuel"],
       ["أكمل 4 فترات ليبدأ كشف التغيرات (" + Math.min(4, measured) + " من 4)", measured >= 4, "fuel"]];
     $("startCard").hidden = steps.every((x) => x[1]);
     fill("steps", steps.map(([t, done, to]) => h("li", { class: done ? "done" : "" }, h("span", {}, t), done ? h("span", { class: "badge high" }, "تم") : btn("ابدأ", () => openTab(to), "", t))));
+  }
+
+  let carShown = "";
+  function renderCar() {
+    const c = CAR.COLORS[data.settings.color] || CAR.COLORS.red;
+    $("stage").style.setProperty("--paint", c[1]);
+    if (carShown === ui.view) return;
+    carShown = ui.view; $("carView").dataset.view = ui.view;
+    $("carView").innerHTML = CAR.views[ui.view](); // رسم ثابت من ملف car.js، لا يدخله أي نص من المستخدم
+  }
+  function renderGauges(s) {
+    const f = I.fuelLevel(data, s.kmpl), low = f.known && f.percent <= 15;
+    G.draw($("gFuel"), { label: "مستوى الوقود", value: f.known ? f.percent : null, min: 0, max: 100, big: f.known ? U.fmt(f.percent) + "%" : "—", unit: f.known ? "تقديري" : "", tone: low ? "warn" : "blue",
+      sub: f.known ? "حوالي " + U.fmt(f.liters) + " لتر" : f.reason, ticks: [{ v: 0, t: "E" }, { v: 50, t: "½" }, { v: 100, t: "F" }] });
+    fill("gFuelText", f.known ? [(low ? "الوقود منخفض. " : "") + "حوالي " + U.fmt(f.liters) + " لتر، تكفي " + U.fmt(f.range) + " كم تقريبًا.", h("br"), U.bidi(I.daysBetween(f.odo.date, U.localDate()) > 3 ? "هذا وضع يوم " + f.odo.date + ". حدّث العداد لتقدير اليوم." : "محسوب عند العداد " + U.fmt(f.odo.value) + ".")] : f.reason);
+    const ref = A.REFERENCE[data.settings.engine], bad = s.last && s.last.status === "low", max = s.kmpl > 20 ? 30 : 20;
+    G.draw($("gEff"), { label: "كفاءة الاستهلاك", value: s.kmpl, min: 0, max, big: s.kmpl ? U.fmt(s.kmpl, 1) : "—", unit: "كم/لتر", tone: bad ? "warn" : "green", sub: s.last ? STATUS[s.last.status] : "",
+      ticks: [0, 0.25, 0.5, 0.75, 1].map((x) => ({ v: max * x, t: String(max * x) })), marks: ref ? [{ v: ref, cls: "ref" }] : [] });
+    fill("gEffText", s.last ? ["آخر فترة: " + U.fmt(s.last.kmpl, 1) + "، " + STATUS[s.last.status], ref ? [h("br"), "العلامة البيضاء: مرجع EPA " + U.fmt(ref, 1)] : []].flat() : "يظهر بعد تعبئتين كاملتين.");
+  }
+
+  // الرسم الرئيسي في اللوحة: يومي أو شهري أو لكل فترة مقاسة
+  function renderMain(s) {
+    const { chartView: v, chartMetric: k } = ui, ok = s.segments.filter((g) => g.status !== "suspect");
+    const name = { kmpl: "كفاءة الاستهلاك (كم/لتر)", liters: "اللترات", cost: "تكلفة الوقود (" + cur() + ")" }[k];
+    let points = [], hint = "";
+    if (v === "daily" && ok.length) {
+      const end = ok[ok.length - 1].date, from = I.addDays(end, -29);
+      points = I.daily(s.segments, from, end).map((d) => ({ label: d.date.slice(5).replace("-", "/"), full: d.date, value: k === "kmpl" ? (d.liters ? d.km / d.liters : null) : d[k] }));
+      hint = "من " + from + " إلى " + end + ". متوسط يومي: نوزّع كل فترة مقاسة على أيامها بالتساوي، وليس قياسًا منفصلًا لكل يوم.";
+    } else if (v === "monthly") {
+      points = A.monthly(data, s.segments).slice(-12).map((m) => ({ label: m.month.replace("-", "/"), full: monthName(m.month), value: k === "cost" ? m.spent : m[k], tip: ["التعبئات: " + m.fills] }));
+      hint = k === "kmpl" ? "كل فترة تُحسب في الشهر الذي انتهت فيه." : "مجموع تعبئات كل شهر.";
+    } else if (v === "period") {
+      points = segmentPoints(s.segments, k, (g) => "الحالة: " + STATUS[g.status]).slice(-20);
+      hint = k === "kmpl" ? "الأعلى أفضل، والمعيّن البرتقالي فترة غير طبيعية." : "من كل تعبئة كاملة إلى التي بعدها.";
+    }
+    const eff = k === "kmpl", line = eff && v !== "monthly"; // الأعمدة تظهر من أول شهر، والخط يحتاج نقطتين
+    $("mainTitle").textContent = name;
+    $("mainHint").textContent = U.bidi(hint + (hint ? " الأقدم يمينًا والأحدث يسارًا." : ""));
+    C.draw($("homeChart"), { type: line ? "line" : "bar", title: name, unit: { kmpl: "كم/لتر", liters: "لتر", cost: cur() }[k], digits: eff ? 2 : 1, color: eff ? "green" : "blue", dots: v !== "daily", points,
+      ref: eff && s.kmpl ? { name: "المتوسط", value: s.kmpl } : null, empty: "يظهر هذا الرسم بعد تسجيل بيانات كافية." });
+  }
+
+  // ---------- المقارنة ----------
+  function rangeOf(v) {
+    const t = U.localDate();
+    return v === "d0" ? { from: I.addDays(t, -29), to: t } : v === "d30" ? { from: I.addDays(t, -59), to: I.addDays(t, -30) } : I.monthRange(v);
+  }
+  const knownMonths = () => [...new Set([...data.fills, ...data.trips, ...data.maintenance].map((x) => x.date.slice(0, 7)).concat(U.localDate().slice(0, 7)))].sort().reverse();
+  function keepOptions(id, options, first) { // يحدّث القائمة دون أن يضيع اختيارك
+    const n = $(id), old = n.value || first;
+    n.replaceChildren(...options); n.value = old; if (!n.value) n.value = first;
+  }
+  const CMP = { kmpl: (n) => U.fmt(n, 2), costKm: (n) => U.fmt(n, 3), spent: (n) => U.fmt(n, 0), km: (n) => U.fmt(n), liters: (n) => U.fmt(n, 1), service: (n) => U.fmt(n, 0) };
+  const UNIT = () => ({ kmpl: "كم/لتر", costKm: cur() + "/كم", spent: cur(), km: "كم", liters: "لتر", service: cur() });
+  const changeText = (r) => r.change == null ? "لا مقارنة" : Math.abs(r.change) < 0.005 ? "بلا تغيير" : (r.change > 0 ? "زيادة " : "نقص ") + U.fmt(Math.abs(r.change) * 100) + "%";
+  function compareRows(s, a, b) {
+    return I.compare(data, s.segments, a, b).map((r) => {
+      const top = Math.max(r.a || 0, r.b || 0), u = UNIT()[r.key];
+      const bar = (v, cls, who) => { const i = h("i"); i.style.width = v && top ? (v / top) * 100 + "%" : "0"; return h("div", { class: cls }, h("span", { class: "t" }, i), h("span", { "aria-label": who + ": " + (v == null ? "لا يوجد قياس" : CMP[r.key](v) + " " + u) }, v == null ? "لا قياس" : CMP[r.key](v))); };
+      return h("div", { class: "cmp" }, h("div", {}, r.name, h("br"), h("small", { class: "muted" }, u)), h("div", { class: "bars" }, bar(r.a, "a", "الأولى"), bar(r.b, "b", "الثانية")), h("span", { class: "badge " + r.tone }, changeText(r)));
+    });
+  }
+  function renderCompare(s) {
+    const opts = () => [option("d0", "آخر 30 يومًا"), option("d30", "الـ30 يومًا التي قبلها"), ...knownMonths().map((m) => option(m, monthName(m)))];
+    keepOptions("cmpA", opts(), "d0"); keepOptions("cmpB", opts(), "d30");
+    fill("compare", compareRows(s, rangeOf($("cmpA").value), rangeOf($("cmpB").value)));
   }
 
   function renderDash(s) {
@@ -172,7 +258,7 @@
       stat("إجمالي المسافة", U.fmt(s.distance) + " كم", "المقاس منها: " + U.fmt(s.km) + " كم"),
       stat("عدد التعبئات", U.fmt(s.count), "الإجمالي: " + money(s.spent)));
     $("dashText").textContent = A.analysisText(s.segments);
-    effChart("homeChart", s.segments, s.kmpl);
+    renderMain(s); renderCompare(s);
     const recent = data.fills.slice(-5).reverse();
     fill("recent", recent.length ? recent.map((f) => row([f.date, U.fmt(f.odometer), U.fmt(f.liters, 1), money(f.liters * f.price)])) : emptyRow(4, "لا توجد تعبئات بعد."));
   }
@@ -217,15 +303,47 @@
     updateFillTotal();
   }
 
+  // ---------- الصيانة ----------
+  function remaining(x) {
+    const km = x.kmLeft == null ? "" : x.kmLeft > 0 ? "باقي " + U.fmt(x.kmLeft) + " كم" : "تجاوزته بـ" + U.fmt(-x.kmLeft) + " كم";
+    const d = x.daysLeft == null ? "" : x.daysLeft > 0 ? "باقي (بالأيام): " + U.fmt(x.daysLeft) : x.daysLeft === 0 ? "الموعد اليوم" : "تأخر (بالأيام): " + U.fmt(-x.daysLeft);
+    return [km, d].filter(Boolean).join("، ");
+  }
+  const nextText = (m) => [m.nextKm ? "عند " + U.fmt(m.odometer + m.nextKm) + " كم" : "", m.nextMonths ? "قبل " + I.addMonths(m.date, m.nextMonths) : ""].filter(Boolean).join("، ") || "—";
+  function renderMaint() {
+    fill("servItems", I.maintenance(data, U.localDate()).map((x) => h("article", { class: "item " + x.state },
+      h("header", {}, icon(I.TYPES[x.type][1]), h("b", {}, servName(x.type)), h("span", { class: "badge " + x.state }, DUE[x.state])),
+      x.dueOdo || x.dueDate ? [h("p", { class: "left" }, remaining(x)), meter(x.used)] : [],
+      h("p", {}, x.last ? "آخر مرة: " + x.last.date + " عند " + U.fmt(x.last.odometer) + " كم" : "لم تسجل هذا البند بعد."),
+      x.state === "noplan" ? btn("حدد الموعد", () => startEditServ(x.last), "", "حدد موعد " + servName(x.type)) : btn("سجّل الآن", () => startServ(x.type), "", "سجّل " + servName(x.type)))));
+    const list = [...data.maintenance].sort((a, b) => b.odometer - a.odometer);
+    fill("servRecords", list.length ? list.map((m) => row([m.date, servName(m.type), U.fmt(m.odometer) + " كم", money(m.cost), nextText(m), m.note || "—",
+      [btn("تعديل", () => startEditServ(m), "", "تعديل صيانة " + m.date), btn("حذف", () => commit((d) => (d.maintenance = d.maintenance.filter((x) => x.id !== m.id)), "حُذفت الصيانة", { undo: true }), "danger", "حذف صيانة " + m.date)]])) : emptyRow(7, "لا توجد صيانة مسجلة بعد."));
+    labelCells("servRecords");
+    const odo = I.currentOdo(data);
+    $("mOdo").placeholder = odo ? "آخر قراءة: " + U.fmt(odo.value) : "مثال 85000";
+  }
+
+  const place = (t) => (t.from && t.to ? t.from + " ← " + t.to : t.to || t.from || "—");
   function renderTrips(s) {
+    const own = (f) => [...new Set(data.trips.flatMap(f).filter(Boolean))];
+    fill("cities", [...new Set([...own((t) => [t.from, t.to]), "الرياض", "جدة", "مكة المكرمة", "المدينة المنورة", "الدمام", "الخبر", "الأحساء", "الطائف", "بريدة", "حائل", "تبوك", "أبها", "جازان", "نجران"])].map((c) => h("option", { value: c })));
+    fill("roads", own((t) => [t.road]).map((c) => h("option", { value: c })));
+    const groups = I.groupTrips(data.trips, ui.groupBy, s.kmpl, data.fills), km = groups.reduce((a, g) => a + g.km, 0), cost = groups.reduce((a, g) => a + g.cost, 0), unknown = groups.reduce((a, g) => a + g.unknown, 0);
+    const longest = [...data.trips].sort((a, b) => b.km - a.km)[0], some = data.trips.length > 0;
+    fill("tripTop", stat("الرحلات", U.fmt(data.trips.length)), stat("المسافة", some ? U.fmt(km) + " كم" : "—"),
+      stat("تكلفة الوقود", some && unknown < data.trips.length ? money(cost) : "—", unknown ? "رحلات بلا تكلفة: " + unknown : some ? "تشمل رحلات تقديرية" : null), stat("أطول رحلة", some ? U.fmt(longest.km) + " كم" : "—", some ? (place(longest) === "—" ? longest.name || longest.date : place(longest)) : null));
+    fill("tripGroups", groups.length ? groups.map((g) => h("li", {}, h("div", { class: "line" }, h("b", {}, g.name), h("span", {}, U.fmt(g.km) + " كم · " + (g.unknown === g.n ? "التكلفة غير معروفة" : money(g.cost)))),
+      h("div", { class: "line hint" }, h("span", {}, "الرحلات: " + g.n), h("span", {}, g.unknown < g.n && g.km && !g.unknown ? "الكيلومتر: " + money(g.cost / g.km, 3) + (g.measured === g.n ? "، من قراءة السيارة" : "، تقديري") : "")), meter(km ? g.km / km : 0)))
+      : h("li", { class: "muted" }, "سجّل رحلة مع المدينة والخط لتظهر هنا."));
     fill("tripStats", A.tripStats(data.trips).map((t) => row([TYPES[t.type], U.fmt(t.n), U.fmt(t.km) + " كم", U.fmt(t.share * 100) + "%", t.speed ? U.fmt(t.speed) + " كم/س" : "—", t.l100 ? U.fmt(t.l100, 1) + " (رحلات: " + t.readN + ")" : "—"])));
     const list = [...data.trips].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
     fill("tripRecords", list.length ? list.map((t) => {
       const c = A.tripCost(t, s.kmpl, data.fills);
-      return row([t.date, (t.name || "رحلة") + " · " + TYPES[t.type], U.fmt(t.km, 1), c.speed ? U.fmt(c.speed) : "—", U.fmt(c.liters, 2), money(c.cost),
+      return row([t.date, (t.name || "رحلة") + " · " + TYPES[t.type], place(t), t.road || "—", U.fmt(t.km, 1), c.speed ? U.fmt(c.speed) : "—", U.fmt(c.liters, 2), money(c.cost),
         h("span", { class: "badge" }, c.measured ? "قراءة السيارة" : c.liters ? "تقديري" : "لا يوجد متوسط بعد"),
         [btn("تعديل", () => startEditTrip(t), "", "تعديل رحلة " + t.date), btn("حذف", () => commit((d) => (d.trips = d.trips.filter((x) => x.id !== t.id)), "حُذفت الرحلة", { undo: true }), "danger", "حذف رحلة " + t.date)]]);
-    }) : emptyRow(8, "لا توجد رحلات بعد."));
+    }) : emptyRow(10, "لا توجد رحلات بعد."));
     labelCells("tripRecords");
   }
 
@@ -250,14 +368,14 @@
 
   // ---------- التقارير ----------
   function periodData(s) {
-    const p = $("period").value, from = p === "all" ? "" : U.daysAgo(+p);
-    return { fills: data.fills.filter((f) => f.date >= from), trips: data.trips.filter((t) => t.date >= from), segments: s.segments.filter((g) => g.date >= from) };
+    const p = $("period").value, r = /-/.test(p) ? I.monthRange(p) : { from: p === "all" ? "" : U.daysAgo(+p), to: "9999" };
+    return { fills: I.within(data.fills, r), trips: I.within(data.trips, r), segments: I.within(s.segments, r), maintenance: I.within(data.maintenance, r) };
   }
   // نموذج واحد للتقرير تستخدمه الشاشة وملف PDF، حتى تتطابق الأرقام دائمًا
   function reportModel(s) {
-    const p = periodData(s), t = A.totals(p.segments), months = A.monthly(p, p.segments);
+    const v = $("period").value, month = /-/.test(v) ? v : null, p = periodData(s), t = A.totals(p.segments), months = A.monthly(p, p.segments);
     return {
-      p, t, months, date: U.localDate(), demo: !!realData,
+      p, t, months, month, previous: month && I.addMonths(month + "-01", -1).slice(0, 7), date: U.localDate(), demo: !!realData,
       title: "تقرير " + data.settings.carName + " " + data.settings.carYear + "، " + $("period").selectedOptions[0].textContent,
       stats: [
         ["متوسط الاستهلاك", t.kmpl ? U.fmt(t.kmpl, 2) + " كم/لتر" : "—", t.l100 ? U.fmt(t.l100, 2) + " لتر/100كم" : null],
@@ -267,30 +385,55 @@
     };
   }
   function renderReports(s) {
+    const chosen = $("period").value;
+    fill("periodMonths", knownMonths().map((x) => option(x, monthName(x))));
+    $("period").value = chosen; if (!$("period").value) $("period").value = "all";
     const m = reportModel(s), { p, t, months } = m;
+    $("repCompareCard").hidden = !m.month;
+    if (m.month) { $("repCompareTitle").textContent = monthName(m.month) + " مقابل " + monthName(m.previous); fill("repCompare", compareRows(s, I.monthRange(m.month), I.monthRange(m.previous))); }
+    fill("repServ", p.maintenance.length ? [...p.maintenance].reverse().map((x) => row([x.date, servName(x.type), U.fmt(x.odometer) + " كم", money(x.cost), x.note || "—"])) : emptyRow(5, "لا توجد صيانة في هذه الفترة.")); labelCells("repServ");
     $("reportTitle").textContent = m.title;
     fill("reportStats", m.stats.map((x) => stat(...x)));
     effChart("chEff", p.segments, t.kmpl);
-    C.draw($("chCost"), { type: "line", title: "تكلفة الكيلومتر لكل فترة", unit: cur() + "/كم", digits: 3, empty: "يظهر الرسم بعد قياس فترتين على الأقل.",
+    C.draw($("chCost"), { type: "line", color: "blue", title: "تكلفة الكيلومتر لكل فترة", unit: cur() + "/كم", digits: 3, empty: "يظهر الرسم بعد قياس فترتين على الأقل.",
       points: segmentPoints(p.segments, "costKm", (g) => "سعر اللتر: " + U.fmt(g.cost / g.liters, 2)).map((x) => ({ ...x, flag: false })), ref: t.costKm ? { name: "المتوسط", value: t.costKm } : null });
-    C.draw($("chMonth"), { type: "bar", title: "المصروف الشهري", unit: cur(), digits: 0,
+    C.draw($("chMonth"), { type: "bar", color: "blue", title: "المصروف الشهري", unit: cur(), digits: 0,
       points: months.map((x) => ({ label: x.month.replace("-", "/"), value: x.spent, tip: [U.fmt(x.liters, 1) + " لتر، التعبئات: " + x.fills] })) });
     fill("anomalies", anomalyList(p.segments));
     fill("monthRows", months.length ? [...months].reverse().map((x) => row([x.month, U.fmt(x.fills), U.fmt(x.liters, 1), money(x.spent), U.fmt(x.kmpl, 2), money(x.costKm, 3)])) : emptyRow(6, "لا توجد بيانات في هذه الفترة."));
     fill("segRows", segRows(p.segments));
     labelCells("monthRows"); labelCells("segRows");
   }
+  const reportName = (m, ext) => "fuel-guard-" + (m.month || "report-" + U.localDate()) + "." + ext;
   async function exportPdf() {
-    const m = reportModel(A.summary(data)), pts = (k) => segmentPoints(m.p.segments, k, () => "");
+    const s = A.summary(data), m = reportModel(s), pts = (k) => segmentPoints(m.p.segments, k, () => "");
     m.charts = [
       { type: "line", title: "كفاءة الاستهلاك (كم/لتر)", points: pts("kmpl"), ref: m.t.kmpl, digits: 2 },
-      { type: "line", title: "تكلفة الكيلومتر (" + cur() + ")", points: pts("costKm").map((x) => ({ ...x, flag: false })), ref: m.t.costKm, digits: 3 },
-      { type: "bar", title: "المصروف الشهري (" + cur() + ")", points: m.months.slice(-12).map((x) => ({ label: x.month.replace("-", "/"), value: x.spent })) }];
+      { type: "line", color: "blue", title: "تكلفة الكيلومتر (" + cur() + ")", points: pts("costKm").map((x) => ({ ...x, flag: false })), ref: m.t.costKm, digits: 3 },
+      { type: "bar", color: "blue", title: "المصروف الشهري (" + cur() + ")", points: m.months.slice(-12).map((x) => ({ label: x.month.replace("-", "/"), value: x.spent })) }];
     m.notes = anomalyItems(m.p.segments).map((x) => (x.status ? STATUS[x.status] + ": " : "") + x.text);
     m.tables = [
       { title: "ملخص شهري", heads: ["الشهر", "التعبئات", "اللترات", "المصروف", "كم/لتر", "التكلفة/كم"], rows: [...m.months].reverse().map((x) => [x.month, x.fills, U.fmt(x.liters, 1), money(x.spent), U.fmt(x.kmpl, 2), money(x.costKm, 3)]) },
       { title: "الفترات المقاسة", heads: ["من", "إلى", "كم", "لتر", "كم/لتر", "لتر/100كم", "التكلفة/كم", "الحالة"], rows: [...m.p.segments].reverse().map((g) => [g.fromDate, g.date, U.fmt(g.km), U.fmt(g.liters, 1), U.fmt(g.kmpl, 2), U.fmt(g.l100, 2), money(g.costKm, 3), STATUS[g.status]]) }];
-    await saveFile("fuel-guard-report-" + U.localDate() + ".pdf", pdf.create(m), "application/pdf");
+    if (m.month) m.tables.unshift({ title: monthName(m.month) + " مقابل " + monthName(m.previous), heads: ["المؤشر", "الوحدة", monthName(m.month), monthName(m.previous), "التغير"],
+      rows: I.compare(data, s.segments, I.monthRange(m.month), I.monthRange(m.previous)).map((r) => [r.name, UNIT()[r.key], r.a == null ? "—" : CMP[r.key](r.a), r.b == null ? "—" : CMP[r.key](r.b), changeText(r)]) });
+    const g = I.groupTrips(m.p.trips, "route", s.kmpl, data.fills);
+    if (g.length) m.tables.push({ title: "الرحلات حسب المسار", heads: ["المسار", "الرحلات", "المسافة", "التكلفة"], rows: g.map((x) => [x.name, x.n, U.fmt(x.km) + " كم", x.unknown === x.n ? "—" : money(x.cost)]) });
+    if (m.p.maintenance.length) m.tables.push({ title: "الصيانة", heads: ["التاريخ", "البند", "العداد", "التكلفة"], rows: m.p.maintenance.map((x) => [x.date, servName(x.type), U.fmt(x.odometer) + " كم", money(x.cost)]) });
+    await saveFile(reportName(m, "pdf"), await pdf.create(m), "application/pdf");
+  }
+  async function exportXlsx() {
+    const s = A.summary(data), m = reportModel(s), { p, t } = m, by = Object.fromEntries(s.segments.map((g) => [g.id, g])), n = (x) => (x == null ? null : +x.toFixed(3)), c = " (" + cur() + ")";
+    const sum = (l, f) => n(l.reduce((a, x) => a + f(x), 0));
+    await saveFile(reportName(m, "xlsx"), xlsx.create([
+      { name: "ملخص", heads: ["البند", "القيمة", "الوحدة"], rows: [["التقرير", m.title, null], ["تاريخ الإنشاء", m.date, null], ...(realData ? [["تنبيه", "بيانات توضيحية وهمية", null]] : []),
+        ["متوسط الاستهلاك", n(t.kmpl), "كم/لتر"], ["متوسط الاستهلاك", n(t.l100), "لتر/100كم"], ["تكلفة الكيلومتر", n(t.costKm), cur()], ["المسافة المقاسة", n(t.km), "كم"], ["مصروف الوقود", sum(p.fills, (f) => f.liters * f.price), cur()], ["اللترات", sum(p.fills, (f) => f.liters), "لتر"], ["مصروف الصيانة", sum(p.maintenance, (x) => x.cost || 0), cur()], ["مسافة الرحلات المسجلة", sum(p.trips, (x) => x.km), "كم"]] },
+      { name: "شهري", heads: ["الشهر", "التعبئات", "اللترات", "المصروف" + c, "كم/لتر", "التكلفة لكل كم" + c], rows: m.months.map((x) => [x.month, x.fills, n(x.liters), n(x.spent), n(x.kmpl), n(x.costKm)]) },
+      { name: "التعبئات", heads: ["التاريخ", "العداد", "اللترات", "سعر اللتر" + c, "التكلفة" + c, "ممتلئ", "كم/لتر", "التكلفة لكل كم" + c, "الحالة", "ملاحظة"], rows: p.fills.map((f) => { const g = by[f.id]; return [f.date, f.odometer, f.liters, f.price, n(f.liters * f.price), f.full ? "نعم" : "لا", g ? n(g.kmpl) : null, g ? n(g.costKm) : null, g ? STATUS[g.status] : null, f.note]; }) },
+      { name: "الفترات", heads: ["من", "إلى", "كم", "لتر", "كم/لتر", "لتر/100كم", "التكلفة لكل كم" + c, "الحالة"], rows: p.segments.map((g) => [g.fromDate, g.date, g.km, n(g.liters), n(g.kmpl), n(g.l100), n(g.costKm), STATUS[g.status]]) },
+      { name: "الرحلات", heads: ["التاريخ", "الرحلة", "من", "إلى", "الخط", "النوع", "كم", "الدقائق", "اللترات", "التكلفة" + c, "المصدر"], rows: p.trips.map((x) => { const k = A.tripCost(x, s.kmpl, data.fills); return [x.date, x.name, x.from, x.to, x.road, TYPES[x.type], x.km, x.minutes, n(k.liters), n(k.cost), k.measured ? "قراءة السيارة" : k.liters ? "تقديري" : "لا يوجد متوسط"]; }) },
+      { name: "الصيانة", heads: ["التاريخ", "البند", "العداد", "التكلفة" + c, "بعد كم", "بعد أشهر", "ملاحظة"], rows: p.maintenance.map((x) => [x.date, servName(x.type), x.odometer, x.cost, x.nextKm, x.nextMonths, x.note]) },
+    ]), xlsx.MIME);
   }
 
   // ---------- التوصيات والتجارب ----------
@@ -315,10 +458,10 @@
   function renderSettings() {
     const s = data.settings, ref = A.REFERENCE[s.engine];
     if (!setDirty) { // لا نمسح ما تكتبه إذا وصل تحديث من جهاز آخر
-    $("sName").value = s.carName; $("sYear").value = s.carYear; $("sEngine").value = s.engine; $("sTank").value = s.tankLiters; $("sCur").value = s.currency; }
+    $("sName").value = s.carName; $("sYear").value = s.carYear; $("sEngine").value = s.engine; $("sTank").value = s.tankLiters; $("sCur").value = s.currency; $("sColor").value = CAR.COLORS[s.color] ? s.color : "red"; }
     $("refHint").textContent = ref ? "مرجع EPA الأمريكي المدمج لهذا المحرك " + U.fmt(ref, 1) + " كم/لتر. هو اختبار معياري للمقارنة وليس قياسًا لسيارتك."
       : "اختر المحرك لعرض رقم مرجعي للمقارنة.";
-    $("backupInfo").textContent = U.bidi("آخر تصدير: " + (s.lastExport || "لم يتم بعد") + ". التعبئات: " + data.fills.length + "، الرحلات: " + data.trips.length + ".");
+    $("backupInfo").textContent = U.bidi("آخر تصدير: " + (s.lastExport || "لم يتم بعد") + ". التعبئات: " + data.fills.length + "، الرحلات: " + data.trips.length + "، الصيانة: " + data.maintenance.length + ".");
   }
   // تُقرأ عند فتح الصفحة وبعد كل حفظ فقط، ولا يُعاد رسمها إلا إذا تغيّرت
   let backupsShown = "";
@@ -376,7 +519,7 @@
   function startEditTrip(t) {
     resetTrip(); editTrip = t.id;
     const set = (id, v) => ($(id).value = v == null ? "" : v);
-    set("tDate", t.date); set("tName", t.name); set("tKm", t.km); set("tType", t.type); set("tStart", t.startOdo); set("tEnd", t.endOdo); set("tMin", t.minutes); set("tL100", t.lPer100);
+    set("tDate", t.date); set("tName", t.name); set("tKm", t.km); set("tType", t.type); set("tStart", t.startOdo); set("tEnd", t.endOdo); set("tMin", t.minutes); set("tFrom", t.from); set("tTo", t.to); set("tRoad", t.road); set("tL100", t.lPer100);
     $("tripTitle").textContent = U.bidi("تعديل رحلة " + t.date); $("tripSave").textContent = "حفظ التعديل"; $("tripCancel").hidden = false;
     $("tripForm").scrollIntoView();
   }
@@ -398,10 +541,60 @@
     $("tripError").textContent = errors.join("\n");
     if (errors.length) return;
     const old = data.trips.find((x) => x.id === editTrip);
-    const t = { id: editTrip || newTripId, date, name: val("tName"), km, startOdo: a, endOdo: b, minutes, lPer100: l, type: $("tType").value, source: old ? old.source : "manual" };
+    const t = { id: editTrip || newTripId, date, name: val("tName"), km, startOdo: a, endOdo: b, minutes, lPer100: l, type: $("tType").value, from: val("tFrom"), to: val("tTo"), road: val("tRoad"), source: old ? old.source : "manual" };
     if (await commit((d) => { d.trips = d.trips.filter((x) => x.id !== t.id).concat(t); }, editTrip ? "تم حفظ التعديل" : "تم حفظ الرحلة")) resetTrip();
   });
   $("tripCancel").addEventListener("click", resetTrip);
+
+  let newServId;
+  function resetServ() {
+    editServ = null; newServId = U.uid(); $("servForm").reset(); $("mDate").value = U.localDate(); $("servError").textContent = "";
+    $("servTitle").textContent = "تسجيل صيانة"; $("servSave").textContent = "حفظ الصيانة"; $("servCancel").hidden = true;
+  }
+  function startServ(type) { // نعيد استخدام الموعد الذي حددته أنت آخر مرة لهذا البند
+    if (tab !== "maint") openTab("maint");
+    resetServ();
+    const last = data.maintenance.filter((m) => m.type === type).sort((a, b) => b.odometer - a.odometer)[0];
+    $("mType").value = type; $("mKm").value = (last && last.nextKm) || ""; $("mMonths").value = (last && last.nextMonths) || "";
+    $("servForm").scrollIntoView(); $("mOdo").focus();
+  }
+  function startEditServ(m) {
+    resetServ(); editServ = m.id;
+    $("mType").value = m.type; $("mDate").value = m.date; $("mOdo").value = m.odometer; $("mCost").value = m.cost ?? ""; $("mKm").value = m.nextKm ?? ""; $("mMonths").value = m.nextMonths ?? ""; $("mNote").value = m.note;
+    $("servTitle").textContent = U.bidi("تعديل " + servName(m.type) + "، " + m.date); $("servSave").textContent = "حفظ التعديل"; $("servCancel").hidden = false;
+    $("servForm").scrollIntoView();
+  }
+  $("servForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const m = { id: editServ || newServId, type: $("mType").value, date: val("mDate"), odometer: num("mOdo"), cost: optNum("mCost"), nextKm: optNum("mKm"), nextMonths: optNum("mMonths"), note: val("mNote") }, errors = [];
+    if (!U.isDate(m.date) || m.date > U.localDate()) errors.push("اختر تاريخًا صحيحًا ليس في المستقبل.");
+    if (!(m.odometer > 0)) errors.push("أدخل قراءة عداد صحيحة.");
+    if (m.cost != null && !(m.cost >= 0)) errors.push("التكلفة غير صحيحة.");
+    if (m.nextKm != null && !(m.nextKm >= 100 && m.nextKm <= 300000)) errors.push("مسافة الموعد القادم يجب أن تكون بين 100 و300,000 كم.");
+    if (m.nextMonths != null && !(Number.isInteger(m.nextMonths) && m.nextMonths >= 1 && m.nextMonths <= 120)) errors.push("مدة الموعد القادم بالأشهر يجب أن تكون عددًا صحيحًا بين 1 و120.");
+    $("servError").textContent = errors.join("\n");
+    if (errors.length) return;
+    if (!m.cost) m.cost = null;
+    const max = I.currentOdo({ ...data, maintenance: data.maintenance.filter((x) => x.id !== m.id) });
+    if (max && m.odometer - max.value > 5000 && !(await ask("هذه القراءة أعلى من آخر قراءة معروفة بـ" + U.fmt(m.odometer - max.value) + " كم. هل هي صحيحة؟", "نعم، احفظ"))) return;
+    if (await commit((d) => { d.maintenance = d.maintenance.filter((x) => x.id !== m.id).concat(m); }, editServ ? "تم حفظ التعديل" : "تم حفظ الصيانة")) resetServ();
+  });
+  $("servCancel").addEventListener("click", resetServ);
+
+  // ---------- تحديث العداد ----------
+  $("odoBtn").addEventListener("click", () => { const o = I.currentOdo(data); $("odoNow").value = ""; $("odoNow").placeholder = o ? "آخر قراءة: " + U.fmt(o.value) : "مثال 85000"; $("odoError").textContent = ""; $("odoDlg").showModal(); });
+  $("odoClose").addEventListener("click", () => $("odoDlg").close());
+  $("odoForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    // نقارن بالسجلات فقط، فتستطيع تصحيح قراءة كتبتها هنا بالخطأ
+    const value = num("odoNow"), logged = I.currentOdo({ ...data, settings: { ...data.settings, odo: null } });
+    const err = !(value > 0) ? "أدخل قراءة عداد صحيحة." : logged && value < logged.value ? "القراءة أقل من آخر سجل لك (" + U.fmt(logged.value) + " كم)." : "";
+    $("odoError").textContent = err;
+    if (err) return;
+    $("odoDlg").close();
+    if (logged && value - logged.value > 5000 && !(await ask("هذه القراءة أعلى من آخر سجل بـ" + U.fmt(value - logged.value) + " كم. هل هي صحيحة؟", "نعم، احفظ"))) return;
+    commit((d) => (d.settings.odo = { value, date: U.localDate() }), "تم تحديث العداد", { undo: true });
+  });
 
   $("expForm").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -417,13 +610,13 @@
     e.preventDefault();
     const tank = num("sTank"), ok = tank >= 20 && tank <= 200 && val("sName") && val("sCur");
     $("setError").textContent = ok ? "" : "أدخل الاسم والعملة، وسعة خزان بين 20 و200 لتر.";
-    if (ok && await commit((d) => Object.assign(d.settings, { carName: val("sName"), carYear: val("sYear"), engine: $("sEngine").value, tankLiters: tank, currency: val("sCur") }), "تم حفظ الإعدادات")) setDirty = false;
+    if (ok && await commit((d) => Object.assign(d.settings, { carName: val("sName"), carYear: val("sYear"), engine: $("sEngine").value, tankLiters: tank, currency: val("sCur"), color: $("sColor").value }), "تم حفظ الإعدادات")) setDirty = false;
   });
 
   // ---------- التصدير والاستيراد ----------
   // يرجع true إذا سُلّم الملف للمستخدم فعلًا
   async function saveFile(name, content, type) {
-    const blob = new Blob([content], { type });
+    const blob = new Blob(Array.isArray(content) ? content : [content], { type });
     if (hosted) {
       if (!downloads) { toast("التنزيل غير متاح هنا. افتح الموقع من Safari وأنت مسجل الدخول."); return false; }
       try { await downloads.save({ filename: name, data: blob }); toast("تم تجهيز الملف: " + name); return true; } catch (e) {
@@ -454,7 +647,7 @@
     const m = local.merge(data, r.data);
     const msg = "سجلات جديدة ستُضاف: " + m.added + "\nسجلات موجودة لن تتغير: " + m.ignored + (r.skipped ? "\nسجلات غير صالحة لن تُستورد: " + r.skipped : "") + "";
     // إذا كان الجهاز فارغًا نأخذ إعدادات النسخة أيضًا
-    const fresh = !data.fills.length && !data.trips.length && !data.experiments.length;
+    const fresh = !data.fills.length && !data.trips.length && !data.experiments.length && !data.maintenance.length;
     if (await ask(msg, "استيراد")) commit((d) => Object.assign(d, fresh ? r.data : m.data), "تم الاستيراد", { backup: true, undo: true });
   });
 
@@ -471,17 +664,19 @@
   });
   $("csvTrips").addEventListener("click", () => {
     const s = A.summary(data);
-    csv("fuel-guard-trips.csv", ["التاريخ", "الرحلة", "النوع", "كم", "الدقائق", "اللترات", "التكلفة", "المصدر"],
-      periodData(s).trips.map((t) => { const c = A.tripCost(t, s.kmpl, data.fills); return [t.date, t.name, TYPES[t.type], t.km, t.minutes, r3(c.liters), r3(c.cost), c.measured ? "قراءة السيارة" : "تقديري"]; }));
+    csv("fuel-guard-trips.csv", ["التاريخ", "الرحلة", "من", "إلى", "الخط", "النوع", "كم", "الدقائق", "اللترات", "التكلفة", "المصدر"],
+      periodData(s).trips.map((t) => { const c = A.tripCost(t, s.kmpl, data.fills); return [t.date, t.name, t.from, t.to, t.road, TYPES[t.type], t.km, t.minutes, r3(c.liters), r3(c.cost), c.measured ? "قراءة السيارة" : "تقديري"]; }));
   });
   $("printBtn").hidden = hosted; // الطباعة المباشرة ممنوعة داخل claude.ai، وملف PDF يغني عنها
   $("printBtn").addEventListener("click", () => window.print());
   $("pdfBtn").addEventListener("click", () => exportPdf().catch(() => toast("تعذر إنشاء ملف PDF.")));
 
+  $("xlsxBtn").addEventListener("click", () => exportXlsx().catch(() => toast("تعذر إنشاء ملف Excel.")));
+
   $("wipeBtn").addEventListener("click", async () => {
     if (realData) return toast("أنهِ عرض البيانات التوضيحية أولًا.");
-    if (await ask("مسح كل التعبئات والرحلات والتجارب؟ ستبقى نسخة تلقائية يمكنك استعادتها.", "مسح الكل", true)) {
-      if (await commit((d) => { d.fills = []; d.trips = []; d.experiments = []; }, "تم المسح", { backup: true, undo: true })) { resetFill(); resetTrip(); }
+    if (await ask("مسح كل التعبئات والرحلات والصيانة والتجارب؟ ستبقى نسخة تلقائية يمكنك استعادتها.", "مسح الكل", true)) {
+      if (await commit((d) => { d.fills = []; d.trips = []; d.experiments = []; d.maintenance = []; d.settings.odo = null; }, "تم المسح", { backup: true, undo: true })) { resetFill(); resetTrip(); resetServ(); }
     }
   });
 
@@ -496,18 +691,21 @@
       if (i === 3) { odo += 200; add(day + 5, 15, false); odo += km - 200; add(day, +(liters - 15).toFixed(2), true); }
       else { odo += km; add(day, liters, true); }
     });
-    [["الدوام", 24, "city", 48, 9.6], ["سفر", 390, "highway", 215, 6.9], ["تسوق", 14, "city", 35, null], ["الدوام", 24, "city", 55, 10.1]].forEach(([name, km, type, minutes, lPer100], i) =>
-      d.trips.push({ id: U.uid(), date: U.daysAgo(40 - i * 9), name, km, startOdo: null, endOdo: null, minutes, lPer100, type, source: "manual" }));
+    [["الدوام", 24, "city", 48, 9.6, "العليا", "المطار", "طريق المطار"], ["سفر", 390, "highway", 215, 6.9, "الرياض", "الدمام", "طريق الدمام السريع"], ["تسوق", 14, "city", 35, null, "العليا", "النخيل", "الدائري الشمالي"], ["الدوام", 24, "city", 55, 10.1, "العليا", "المطار", "طريق المطار"]].forEach(([name, km, type, minutes, lPer100, from, to, road], i) =>
+      d.trips.push({ id: U.uid(), from, to, road, date: U.daysAgo(40 - i * 9), name, km, startOdo: null, endOdo: null, minutes, lPer100, type, source: "manual" }));
+    const serv = (type, days, back, cost, nextKm, nextMonths) => d.maintenance.push({ id: U.uid(), type, date: U.daysAgo(days), odometer: odo - back, cost, nextKm, nextMonths, note: "مثال وهمي" });
+    serv("oil", 100, 4600, 220, 5000, 6); serv("oilFilter", 100, 4600, 40, 5000, 6); serv("airFilter", 60, 2600, 90, 20000, null); serv("tirePressure", 45, 1900, null, null, 1);
+    d.settings.odo = { value: odo + 190, date: U.localDate() }; d.settings.engine = "na";
     d.experiments.push({ id: U.uid(), name: "ضبط ضغط الإطارات", date: d.fills[7].date, odometer: d.fills[7].odometer });
     return d;
   }
   const startDemo = () => {
     if (realData || saving) return;
     hideToast(); // حتى لا ينتقل زر "تراجع" بين البيانات الحقيقية والوهمية
-    realData = data; data = demoData(); resetFill(); resetTrip(); clearCalc(); openTab("dash");
+    realData = data; data = demoData(); resetFill(); resetTrip(); resetServ(); clearCalc(); openTab("dash");
   };
   ["demoBtn", "demoBtn2", "demoBtn3"].forEach((id) => $(id).addEventListener("click", startDemo));
-  function endDemo() { hideToast(); if (saving) return; data = realData; realData = null; resetFill(); resetTrip(); clearCalc(); openTab("home"); }
+  function endDemo() { hideToast(); if (saving) return; data = realData; realData = null; resetFill(); resetTrip(); resetServ(); clearCalc(); openTab("home"); }
   const clearCalc = () => ["cEff", "rEff", "cPrice"].forEach((id) => ($(id).value = ""));
 
   // ---------- محاكاة OBD ----------
@@ -537,13 +735,23 @@
   $("more").addEventListener("click", (e) => { if (e.target === $("more") || e.target.id === "moreClose") $("more").close(); });
   window.addEventListener("hashchange", () => { const n = location.hash.slice(1) || "home"; if (n !== tab) openTab(n); });
   $("tab-calc").addEventListener("input", calculate);
-  $("period").addEventListener("change", render);
+  ["period", "cmpA", "cmpB"].forEach((id) => $(id).addEventListener("change", render));
+  document.querySelectorAll(".seg").forEach((g) => g.addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (b) { ui[g.id === "viewBtns" ? "view" : g.id] = b.dataset.v; render(); } }));
+  // سحب السيارة بالإصبع يغيّر زاوية العرض
+  let dragX = null;
+  $("carView").addEventListener("pointerdown", (e) => (dragX = e.clientX));
+  window.addEventListener("pointerup", (e) => {
+    if (dragX == null) return;
+    const dx = e.clientX - dragX, v = ["front", "side", "rear"]; dragX = null;
+    if (Math.abs(dx) > 40) { ui.view = v[(v.indexOf(ui.view) + (dx > 0 ? 1 : 2)) % 3]; render(); }
+  });
+  window.addEventListener("pointercancel", () => (dragX = null));
   const redraw = () => { if (["dash", "analysis", "reports"].includes(tab)) render(); };
   let resizeTimer, lastWidth = window.innerWidth;
   window.addEventListener("resize", () => { if (window.innerWidth === lastWidth) return; lastWidth = window.innerWidth; clearTimeout(resizeTimer); resizeTimer = setTimeout(redraw, 150); });
 
   // عند نشر نسخة جديدة والموقع مفتوح: نحتفظ بالصفحة وبما كتبته في النماذج
-  const FIELDS = [...document.querySelectorAll("#fillForm,#tripForm,#expForm,#tab-calc")].flatMap((f) => [...f.querySelectorAll("input,select")]);
+  const FIELDS = [...document.querySelectorAll("#fillForm,#tripForm,#servForm,#expForm,#tab-calc")].flatMap((f) => [...f.querySelectorAll("input,select")]);
   const hot = window.claude && window.claude.hot;
   let kept = null;
   function restore() {
@@ -551,11 +759,12 @@
     const k = kept; kept = null;
     if (k.editFill && data.fills.some((f) => f.id === k.editFill)) startEditFill(data.fills.find((f) => f.id === k.editFill));
     if (k.editTrip && data.trips.some((t) => t.id === k.editTrip)) startEditTrip(data.trips.find((t) => t.id === k.editTrip));
+    if (k.editServ && data.maintenance.some((m) => m.id === k.editServ)) startEditServ(data.maintenance.find((m) => m.id === k.editServ));
     Object.entries(k.fields || {}).forEach(([id, v]) => { const n = $(id); if (n) n.type === "checkbox" ? (n.checked = v) : (n.value = v); });
     openTab(k.tab);
   }
   if (hot) {
-    hot.snapshot(() => ({ tab, editFill, editTrip, fields: Object.fromEntries(FIELDS.map((n) => [n.id, n.type === "checkbox" ? n.checked : n.value])) }));
+    hot.snapshot(() => ({ tab, editFill, editTrip, editServ, fields: Object.fromEntries(FIELDS.map((n) => [n.id, n.type === "checkbox" ? n.checked : n.value])) }));
     hot.ready((d) => { if (d && d.tab) { kept = d; restore(); } });
   }
 
@@ -563,7 +772,9 @@
   $("whereText").textContent = hosted
     ? "سجلاتك محفوظة في قاعدة بيانات خاصة بحسابك، وتظهر في كل جهاز تسجل الدخول منه. نأخذ نسخة تلقائية كل يوم استخدام، ومع ذلك صدّر نسخة كل شهر."
     : "بياناتك محفوظة داخل هذا المتصفح فقط ولا تُرسل لأي جهة. مسح بيانات المتصفح أو فقدان الجهاز يحذفها، لذلك صدّر نسخة كل شهر.";
-  resetFill(); resetTrip(); $("eDate").value = U.localDate();
+  fill("mType", Object.keys(I.TYPES).map((t) => option(t, servName(t))));
+  fill("sColor", Object.entries(CAR.COLORS).map(([k, c]) => option(k, c[0])));
+  resetFill(); resetTrip(); resetServ(); $("eDate").value = U.localDate();
   openTab(location.hash.slice(1) || "home");
 
   async function bootCloud() {

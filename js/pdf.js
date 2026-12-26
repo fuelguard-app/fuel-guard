@@ -4,8 +4,8 @@
   "use strict";
   const FG = (root.FG = root.FG || {});
   const W = 1240, H = 1754, M = 80; // ورقة A4 بدقة 150 نقطة
-  const INK = "#14202e", SOFT = "#566579", LINE = "#d3dae3", GREEN = "#12805d", WARN = "#b85c00", PALE = "#eef3f7";
-  const FONT = '"Segoe UI",Tahoma,"Geeza Pro","Noto Sans Arabic",Arial,sans-serif';
+  const INK = "#14202e", SOFT = "#566579", LINE = "#d3dae3", GREEN = "#12805d", BLUE = "#1f5fae", WARN = "#b85c00", PALE = "#eef3f7";
+  const FONT = 'Alexandria,"Segoe UI",Tahoma,"Geeza Pro","Noto Sans Arabic",Arial,sans-serif';
 
   function render(model) {
     const pages = [];
@@ -37,17 +37,18 @@
       const ticks = FG.charts.niceTicks(ch.type === "bar" ? 0 : Math.max(0, lo - (hi - lo || hi * 0.1) * 0.25), hi);
       const a = ticks[0], b = ticks[ticks.length - 1], Y = (v) => top + h - ((v - a) / (b - a)) * h;
       const band = (right - left) / p.length;
+      const TONE = ch.color === "blue" ? BLUE : GREEN;
       const X = (i) => (ch.type === "bar" ? right - band * (i + 0.5) : right - 20 - ((right - left - 40) * i) / (p.length - 1));
       const digits = [0, 1, 2, 3].find((d) => ticks.every((t) => Math.abs(+t.toFixed(d) - t) < 1e-6)) ?? 3;
       ticks.forEach((t) => { rule(left, right, Y(t)); text(FG.utils.fmt(t, digits), right + 12, Y(t) + 7, { size: 18, color: SOFT, align: "left", dir: "ltr" }); });
       const every = Math.ceil(p.length / 9);
       p.forEach((q, i) => { if (i % every === 0) text(q.label, X(i), top + h + 30, { size: 17, color: SOFT, align: "center", dir: "ltr" }); });
-      if (ch.type === "bar") p.forEach((q, i) => { const w = Math.min(44, band - 6); c.fillStyle = GREEN; c.fillRect(X(i) - w / 2, Y(q.value), w, top + h - Y(q.value)); text(FG.utils.fmt(q.value), X(i), Y(q.value) - 8, { size: 17, align: "center", dir: "ltr" }); });
+      if (ch.type === "bar") p.forEach((q, i) => { const w = Math.min(44, band - 6); c.fillStyle = TONE; c.fillRect(X(i) - w / 2, Y(q.value), w, top + h - Y(q.value)); text(FG.utils.fmt(q.value), X(i), Y(q.value) - 8, { size: 17, align: "center", dir: "ltr" }); });
       if (ch.ref) { rule(left, right, Y(ch.ref), SOFT, 2, [10, 7]); text("المتوسط: " + FG.utils.fmt(ch.ref, ch.digits), left, y + 34, { size: 19, color: SOFT, align: "left" }); }
       if (ch.type === "line") {
-        c.beginPath(); c.strokeStyle = GREEN; c.lineWidth = 4; c.lineJoin = "round";
+        c.beginPath(); c.strokeStyle = TONE; c.lineWidth = 4; c.lineJoin = "round";
         p.forEach((q, i) => (i ? c.lineTo(X(i), Y(q.value)) : c.moveTo(X(i), Y(q.value)))); c.stroke();
-        p.forEach((q, i) => { c.beginPath(); c.fillStyle = q.flag ? WARN : GREEN; if (q.flag) { c.moveTo(X(i), Y(q.value) - 13); c.lineTo(X(i) + 13, Y(q.value)); c.lineTo(X(i), Y(q.value) + 13); c.lineTo(X(i) - 13, Y(q.value)); } else c.arc(X(i), Y(q.value), 7, 0, 7); c.fill(); });
+        p.forEach((q, i) => { c.beginPath(); c.fillStyle = q.flag ? WARN : TONE; if (q.flag) { c.moveTo(X(i), Y(q.value) - 13); c.lineTo(X(i) + 13, Y(q.value)); c.lineTo(X(i), Y(q.value) + 13); c.lineTo(X(i) - 13, Y(q.value)); } else c.arc(X(i), Y(q.value), 7, 0, 7); c.fill(); });
       }
       y = top + h + 80;
     }
@@ -63,11 +64,13 @@
     }
 
     newPage();
-    text("FUEL GUARD", W - M, y + 20, { size: 44, bold: true, color: GREEN, dir: "ltr" });
-    text(model.date, M, y + 14, { size: 20, color: SOFT, align: "left", dir: "ltr" });
-    text(model.title, W - M, y + 68, { size: 28, bold: true });
-    if (model.demo) text("بيانات توضيحية وهمية", M, y + 66, { size: 22, bold: true, color: WARN, align: "left" });
-    y += 100;
+    c.fillStyle = "#0a0e14"; c.fillRect(0, 0, W, 190);
+    const g = c.createLinearGradient(0, 0, W, 0); g.addColorStop(0, "#1fa87c"); g.addColorStop(1, "#3987e5"); c.fillStyle = g; c.fillRect(0, 190, W, 6);
+    text("FUEL GUARD", W - M, 88, { size: 42, bold: true, color: "#fff", dir: "ltr" });
+    text(model.title, W - M, 142, { size: 25, color: "#dbe5ef" });
+    text(model.date, M, 88, { size: 20, color: "#dbe5ef", align: "left", dir: "ltr" });
+    if (model.demo) text("بيانات توضيحية وهمية", M, 142, { size: 22, bold: true, color: "#f5a524", align: "left" });
+    y = 240;
     const sw = (W - 2 * M - 48) / 4;
     model.stats.forEach((s, i) => {
       const x = W - M - i * (sw + 16);
@@ -108,5 +111,6 @@
     return new Blob(chunks, { type: "application/pdf" });
   }
 
-  FG.pdf = { create: (model) => assemble(render(model)) };
+  const ready = () => (document.fonts ? Promise.all([400, 700].map((w) => document.fonts.load(w + " 20px Alexandria", "تقرير 123 AB"))).catch(() => {}) : Promise.resolve());
+  FG.pdf = { create: async (model) => { await ready(); return assemble(render(model)); } };
 })(window);
