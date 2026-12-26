@@ -24,7 +24,7 @@
       trips: [],
       experiments: [],
       maintenance: [],
-      settings: { carName: "Mazda 6", carYear: "2021", engine: "", tankLiters: 62, currency: "ريال", lastExport: "", color: "red", look: "photo", odo: null },
+      settings: { carName: "Mazda 6", carYear: "2021", engine: "", tankLiters: 62, currency: "ريال", lastExport: "", color: "blue", look: "photo", odo: null },
     };
   }
 
@@ -107,7 +107,7 @@
       engine: ["na", "turbo"].includes(s.engine) ? s.engine : "",
       tankLiters: optional(s.tankLiters) || 62, currency: text(s.currency, 12) || "ريال",
       lastExport: U.isDate(s.lastExport) ? s.lastExport : "",
-      color: /^[a-z]{1,12}$/.test(s.color) ? s.color : "red",
+      color: /^[a-z]{1,12}$/.test(s.color) ? s.color : "blue",
       look: s.look === "draw" ? "draw" : "photo",
       odo: s.odo && pos(s.odo.value) > 0 && U.isDate(s.odo.date) ? { value: pos(s.odo.value), date: s.odo.date } : null,
     };

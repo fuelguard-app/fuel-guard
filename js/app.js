@@ -181,7 +181,7 @@
 
   let carShown = "";
   function renderCar() {
-    const c = CAR.COLORS[data.settings.color] || CAR.COLORS.red;
+    const c = CAR.COLORS[data.settings.color] || CAR.COLORS.blue;
     $("stage").style.setProperty("--paint", c[1]);
     const look = data.settings.look, key = look + ui.view;
     if (carShown === key) return;
@@ -461,7 +461,7 @@
   function renderSettings() {
     const s = data.settings, ref = A.REFERENCE[s.engine];
     if (!setDirty) { // لا نمسح ما تكتبه إذا وصل تحديث من جهاز آخر
-    $("sName").value = s.carName; $("sYear").value = s.carYear; $("sEngine").value = s.engine; $("sTank").value = s.tankLiters; $("sCur").value = s.currency; $("sColor").value = CAR.COLORS[s.color] ? s.color : "red"; $("sLook").value = s.look; }
+    $("sName").value = s.carName; $("sYear").value = s.carYear; $("sEngine").value = s.engine; $("sTank").value = s.tankLiters; $("sCur").value = s.currency; $("sColor").value = CAR.COLORS[s.color] ? s.color : "blue"; $("sLook").value = s.look; }
     $("refHint").textContent = ref ? "مرجع EPA الأمريكي المدمج لهذا المحرك " + U.fmt(ref, 1) + " كم/لتر. هو اختبار معياري للمقارنة وليس قياسًا لسيارتك."
       : "اختر المحرك لعرض رقم مرجعي للمقارنة.";
     $("backupInfo").textContent = U.bidi("آخر تصدير: " + (s.lastExport || "لم يتم بعد") + ". التعبئات: " + data.fills.length + "، الرحلات: " + data.trips.length + "، الصيانة: " + data.maintenance.length + ".");
