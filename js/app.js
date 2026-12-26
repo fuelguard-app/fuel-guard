@@ -1,0 +1,604 @@
+/* app.js — يربط الشاشة بالحسابات والحفظ.
+   الدورة دائمًا واحدة: المستخدم يغيّر شيئًا ← commit() تحفظه ← render() تعيد رسم الشاشة. */
+(function () {
+  "use strict";
+  const { utils: U, storage: S, analysis: A, charts: C, obd: O, cloud, pdf } = window.FG;
+  const $ = (id) => document.getElementById(id);
+  const val = (id) => $(id).value.trim();
+  const num = (id) => U.parseNum($(id).value);
+  const optNum = (id) => (val(id) === "" ? null : num(id));
+
+  /* مكانان للحفظ حسب النسخة:
+     - الموقع على claude.ai (data-host="claude"): قاعدة بيانات سحابية خاصة بحسابك.
+     - أي استضافة أخرى أو ملف محلي: ذاكرة المتصفح. */
+  const hosted = document.documentElement.dataset.host === "claude";
+  const backend = { getItem: (k) => window.localStorage.getItem(k), setItem: (k, v) => window.localStorage.setItem(k, v) };
+  const local = S.create(backend);
+  const localStore = {
+    save: async (prev, next, force) => local.save(next, force),
+    listBackups: async () => local.readBackups().map((b) => ({ id: b.time, time: b.time, fills: b.data.fills.length, trips: b.data.trips.length })),
+    getBackup: async (id) => { const b = local.readBackups().find((x) => x.time === id); return b ? S.normalize(b.data).data : null; },
+  };
+  const loadingStore = { save: async () => ({ ok: false, error: "لم يكتمل تحميل سجلاتك بعد." }), listBackups: async () => [], getBackup: async () => null };
+  let store = hosted ? loadingStore : localStore;
+  let phase = hosted ? "loading" : "ready"; // loading ← ready، أو blocked إذا تعذر الوصول
+  let stale = false; // نعرض نسخة لم تؤكدها السحابة بعد
+  let downloads = null;
+  const loaded = hosted ? { data: S.defaults() } : local.load();
+  let data = loaded.data;
+  let notice = loaded.notice ? { text: loaded.notice, error: loaded.error } : null;
+  let realData = null; // تحمل بياناتك الحقيقية أثناء عرض البيانات التوضيحية
+  let editFill = null, editTrip = null, tab = "home", saving = false, setDirty = false;
+
+  const STATUS = { learning: "يتعلم", short: "فترة قصيرة", suspect: "راجع الإدخال", low: "أقل من المعتاد", high: "أعلى من المعتاد", normal: "طبيعي" };
+  const TYPES = { city: "مدينة", highway: "طريق سريع", mixed: "مختلط" };
+  const cur = () => data.settings.currency;
+  const money = (n, d = 2) => (n == null ? "—" : U.fmt(n, d) + " " + cur());
+
+  // ينشئ عنصر HTML بأمان: النصوص تُعرض كنص فقط ولا تُنفذ ككود.
+  function h(tag, props, ...kids) {
+    const n = document.createElement(tag);
+    Object.entries(props || {}).forEach(([k, v]) => (k.startsWith("on") ? n.addEventListener(k.slice(2), v) : k === "class" ? (n.className = v) : n.setAttribute(k, v)));
+    kids.flat().forEach((k) => k != null && n.append(typeof k === "string" ? U.bidi(k) : k));
+    return n;
+  }
+  const fill = (id, ...kids) => $(id).replaceChildren(...kids.flat());
+  const badge = (s) => h("span", { class: "badge " + s }, STATUS[s]);
+  const row = (cells) => h("tr", {}, cells.map((c) => h("td", {}, c)));
+  // على الجوال يتحول كل صف إلى بطاقة، فنكتب اسم العمود بجانب كل قيمة
+  function labelCells(id) {
+    const heads = [...$(id).closest("table").querySelectorAll("th")].map((t) => t.textContent);
+    $(id).querySelectorAll("tr").forEach((tr) => [...tr.children].forEach((td, i) => { if (!td.colSpan || td.colSpan === 1) td.dataset.label = heads[i]; }));
+  }
+  const emptyRow = (cols, text) => h("tr", {}, h("td", { class: "empty", colspan: cols }, text));
+  const stat = (label, value, sub) => h("div", { class: "stat" }, label, h("strong", {}, value), sub ? h("small", {}, sub) : null);
+  const btn = (text, fn, cls, aria) => h("button", { type: "button", class: "small " + (cls || "ghost"), onclick: fn, ...(aria ? { "aria-label": aria } : {}) }, text);
+
+  let toastTimer;
+  function toast(text, undo) {
+    fill("toast", h("span", {}, text), undo ? h("button", { type: "button", onclick: () => { $("toast").hidden = true; undo(); } }, "تراجع") : []);
+    $("toast").hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => ($("toast").hidden = true), undo ? 8000 : 3500);
+  }
+
+  const hideToast = () => { clearTimeout(toastTimer); $("toast").hidden = true; };
+
+  // نافذة تأكيد داخل الصفحة (بديل confirm الذي لا يعمل في كل مكان)
+  function ask(text, okLabel, danger) {
+    return new Promise((resolve) => {
+      const d = $("ask");
+      const yes = h("button", { type: "button", class: danger ? "danger" : "" }, okLabel), no = h("button", { type: "button", class: "ghost" }, "إلغاء");
+      fill("ask", h("p", {}, text), h("div", { class: "row" }, yes, no));
+      yes.onclick = () => d.close("yes"); no.onclick = () => d.close("no");
+      d.onclose = () => resolve(d.returnValue === "yes");
+      d.returnValue = "no"; d.showModal(); no.focus();
+    });
+  }
+
+  /* الحفظ: لا تتغير الشاشة إلا إذا تأكد الحفظ فعلًا.
+     التراجع يعكس هذا التغيير وحده، ولا يمس ما أُضيف بعده أو من جهاز آخر. */
+  async function commit(change, message, opts = {}) {
+    if (saving) { toast("انتظر انتهاء الحفظ الحالي."); return false; }
+    const before = data, next = JSON.parse(JSON.stringify(data));
+    change(next);
+    next.fills.sort((a, b) => a.odometer - b.odometer);
+    if (!realData) {
+      saving = true; renderSync();
+      let r;
+      try { r = await store.save(before, next, opts.backup); } catch (e) { r = { ok: false, error: "لم تُحفظ البيانات! حاول مرة أخرى." }; }
+      saving = false; renderSync();
+      if (!r.ok) { notice = { text: r.error, error: true, save: true }; renderBanners(); toast(r.error); return false; }
+      if (notice && notice.save) notice = null;
+    }
+    data = S.apply(data, S.diff(before, next));
+    render(); renderBackups();
+    if (message) toast(realData ? message + " (تجربة، لن تُحفظ)" : message, opts.undo && (() => commit((d) => Object.assign(d, S.apply(d, S.diff(next, before))), "تم التراجع")));
+    return true;
+  }
+
+  function renderSync() {
+    $("sync").textContent = realData ? "عرض توضيحي" : saving ? "جارٍ الحفظ…" : phase === "loading" ? "جارٍ التحميل…" : phase === "blocked" ? "غير متصل" : stale ? "بانتظار التأكيد" : hosted ? "محفوظ في السحابة" : "محفوظ في الجهاز";
+    $("sync").dataset.state = saving || stale || phase === "loading" ? "wait" : phase === "blocked" ? "bad" : "ok";
+  }
+
+  const TABS = ["home", "dash", "fuel", "analysis", "trips", "calc", "reports", "advice", "car"];
+  function openTab(name, keepScroll) {
+    tab = TABS.includes(name) ? name : "home";
+    setDirty = false;
+    document.querySelectorAll("#tabs button, #more button").forEach((b) => (b.dataset.tab === tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
+    $("moreBtn").classList.toggle("on", ["trips", "calc", "reports", "advice", "car"].includes(tab));
+    if (location.hash.slice(1) !== tab && !(tab === "home" && !location.hash)) location.hash = tab; // ليعمل زر الرجوع
+    render(); renderBackups();
+    if (!keepScroll) window.scrollTo(0, 0);
+  }
+
+  // ---------- الرسم على الشاشة ----------
+  function render() {
+    const show = phase === "ready" || !!realData;
+    $("loading").hidden = show;
+    document.querySelectorAll("main > section").forEach((s) => (s.hidden = !show || s.id !== "tab-" + tab));
+    renderBanners(); renderSync();
+    if (!show) return;
+    const s = A.summary(data);
+    $("carLabel").textContent = data.settings.carName + (data.settings.carYear ? " | " + data.settings.carYear : "");
+    document.querySelectorAll(".cur").forEach((n) => (n.textContent = cur()));
+    ({ home: renderHome, dash: renderDash, fuel: renderFuel, analysis: renderAnalysis, trips: renderTrips, calc: renderCalc, reports: renderReports, advice: renderAdvice, car: renderSettings })[tab](s);
+  }
+
+  function renderBanners() {
+    const out = [];
+    if (realData) out.push(h("div", { class: "banner info demo" }, "بيانات توضيحية وهمية. بياناتك الحقيقية محفوظة كما هي.", btn("إنهاء العرض", endDemo)));
+    if (notice) out.push(h("div", { class: "banner" + (notice.error ? "" : " info"), role: "alert" }, notice.text, btn("حسنًا", () => { notice = null; renderBanners(); })));
+    const last = data.settings.lastExport;
+    if (!realData && data.fills.length >= 3 && (!last || last < U.daysAgo(30)))
+      out.push(h("div", { class: "banner info" }, last ? "آخر نسخة احتياطية مضى عليها أكثر من 30 يومًا." : "لم تصدّر نسخة احتياطية بعد.", btn("تصدير الآن", exportJson)));
+    fill("banners", out);
+  }
+
+  function segmentPoints(segments, key, extra) {
+    return segments.filter((s) => s.status !== "suspect").map((s) => ({
+      label: s.date.slice(2).replace(/-/g, "/"), full: s.date, value: s[key], flag: s.status === "low" || s.status === "high",
+      tip: [U.fmt(s.km) + " كم، " + U.fmt(s.liters, 1) + " لتر", extra(s)],
+    }));
+  }
+  const effChart = (id, segments, avg) => C.draw($(id), {
+    type: "line", title: "كفاءة كل فترة بالكيلومتر لكل لتر", unit: "كم/لتر", digits: 2, empty: "يظهر الرسم بعد قياس فترتين على الأقل.",
+    points: segmentPoints(segments, "kmpl", (s) => "الحالة: " + STATUS[s.status]), ref: avg ? { name: "المتوسط", value: avg } : null,
+  });
+
+  function renderHome(s) {
+    const lastFill = data.fills[data.fills.length - 1], measured = s.segments.length;
+    $("quick").hidden = !lastFill;
+    if (lastFill) fill("quick",
+      stat("متوسط الاستهلاك", s.kmpl ? U.fmt(s.kmpl, 2) + " كم/لتر" : "—", s.last ? "آخر فترة: " + U.fmt(s.last.kmpl, 2) : "ينتظر تعبئة كاملة ثانية"),
+      stat("تكلفة الكيلومتر", money(s.costKm, 3), "تكلفة 100 كم: " + money(s.cost100)),
+      stat("آخر تعبئة", lastFill.date, U.fmt(lastFill.liters, 1) + " لتر عند " + U.fmt(lastFill.odometer) + " كم"));
+    const full = data.fills.filter((f) => f.full).length;
+    const steps = [["اختر نوع محرك سيارتك", !!data.settings.engine, "car"], ["سجّل أول تعبئة كاملة", full >= 1, "fuel"], ["سجّل تعبئة كاملة ثانية ليظهر أول قياس", measured >= 1, "fuel"],
+      ["أكمل 4 فترات ليبدأ كشف التغيرات (" + Math.min(4, measured) + " من 4)", measured >= 4, "fuel"]];
+    $("startCard").hidden = steps.every((x) => x[1]);
+    fill("steps", steps.map(([t, done, to]) => h("li", { class: done ? "done" : "" }, h("span", {}, t), done ? h("span", { class: "badge high" }, "تم") : btn("ابدأ", () => openTab(to), "", t))));
+  }
+
+  function renderDash(s) {
+    $("average").textContent = s.kmpl ? U.fmt(s.kmpl, 2) + " كم/لتر" : "—";
+    $("averageAlt").textContent = s.kmpl ? "أي " + U.fmt(s.l100, 2) + " لتر لكل 100 كم" : "سجّل تعبئتين كاملتين لظهور أول قياس";
+    const month = U.localDate().slice(0, 7), thisMonth = data.fills.filter((f) => f.date.startsWith(month));
+    fill("lastStatus", h("div", {}, h("span", { class: "muted" }, "مصروف هذا الشهر: "), money(thisMonth.reduce((a, f) => a + f.liters * f.price, 0))),
+      s.last ? h("div", {}, h("span", { class: "muted" }, "آخر فترة: " + U.fmt(s.last.kmpl, 2) + " كم/لتر "), badge(s.last.status)) : []);
+    fill("stats",
+      stat("تكلفة الكيلومتر", money(s.costKm, 3)), stat("تكلفة 100 كم", money(s.cost100)),
+      stat("إجمالي المسافة", U.fmt(s.distance) + " كم", "المقاس منها: " + U.fmt(s.km) + " كم"),
+      stat("عدد التعبئات", U.fmt(s.count), "الإجمالي: " + money(s.spent)));
+    $("dashText").textContent = A.analysisText(s.segments);
+    effChart("homeChart", s.segments, s.kmpl);
+    const recent = data.fills.slice(-5).reverse();
+    fill("recent", recent.length ? recent.map((f) => row([f.date, U.fmt(f.odometer), U.fmt(f.liters, 1), money(f.liters * f.price)])) : emptyRow(4, "لا توجد تعبئات بعد."));
+  }
+
+  function anomalyItems(segments) {
+    const odd = segments.filter((g) => ["low", "high", "suspect"].includes(g.status)).reverse();
+    if (!odd.length) return [{ text: segments.some((g) => g.status === "normal") ? "لم نجد تغيرات غير طبيعية في هذه الفترة." : "يبدأ الاكتشاف من الفترة المقاسة الرابعة، بعد معرفة معدلك المعتاد." }];
+    return odd.map((g) => ({ status: g.status, text: g.fromDate + " إلى " + g.date + ": " + U.fmt(g.kmpl, 2) + " كم/لتر. " +
+      (g.status === "suspect" ? "نتيجة غير منطقية، مستبعدة من المتوسط." : "معدلك حينها " + U.fmt(g.baseline, 2) + "، والفرق " + U.fmt(Math.abs(g.change) * 100, 1) + "%.") }));
+  }
+  const anomalyList = (segments) => anomalyItems(segments).map((x) => h("li", { class: x.status ? "" : "muted" }, x.status ? [badge(x.status), " "] : [], x.text));
+
+  function renderAnalysis(s) {
+    $("analysis").textContent = A.analysisText(s.segments) + (s.excluded ? " فترات مستبعدة من المتوسط لأن نتيجتها غير منطقية: " + s.excluded + "." : "");
+    const judged = s.segments.filter((g) => g.status !== "suspect" && g.status !== "short"), by = [...judged].sort((a, b) => a.kmpl - b.kmpl);
+    const lastBase = [...s.segments].reverse().find((g) => g.baseline), t = s.trend;
+    fill("anStats",
+      stat("معدلك المعتاد", lastBase ? U.fmt(lastBase.baseline, 2) + " كم/لتر" : "—", lastBase ? "وسيط فتراتك السابقة" : "يظهر من الفترة الرابعة"),
+      stat("الاتجاه", !t ? "—" : t.direction === "down" ? "تراجع " + U.fmt(-t.change * 100, 1) + "%" : t.direction === "up" ? "تحسن " + U.fmt(t.change * 100, 1) + "%" : "مستقر", t ? "آخر 3 فترات مقابل ما قبلها" : "يحتاج 6 فترات"),
+      stat("أفضل فترة", by.length ? U.fmt(by[by.length - 1].kmpl, 2) + " كم/لتر" : "—", by.length ? by[by.length - 1].date : null),
+      stat("أضعف فترة", by.length ? U.fmt(by[0].kmpl, 2) + " كم/لتر" : "—", by.length ? by[0].date : null));
+    effChart("anChart", s.segments, s.kmpl);
+    fill("anAnomalies", anomalyList(s.segments));
+    fill("anSegs", segRows(s.segments)); labelCells("anSegs");
+  }
+  const segRows = (segments) => segments.length ? [...segments].reverse().map((g) => row([g.fromDate, g.date, U.fmt(g.km), U.fmt(g.liters, 1), U.fmt(g.kmpl, 2), U.fmt(g.l100, 2), money(g.costKm, 3), badge(g.status)])) : emptyRow(8, "لا توجد فترات مقاسة.");
+
+  function renderFuel(s) {
+    const byId = Object.fromEntries(s.segments.map((x) => [x.id, x]));
+    const rows = data.fills.map((f, i) => {
+      const g = byId[f.id], prev = data.fills[i - 1];
+      return row([
+        f.date, U.fmt(f.odometer), prev ? U.fmt(f.odometer - prev.odometer) + " كم" : "—", U.fmt(f.liters, 2), money(f.liters * f.price),
+        g ? U.fmt(g.kmpl, 2) : "—", g ? money(g.costKm, 3) : "—",
+        g ? badge(g.status) : h("span", { class: "badge" }, f.missed ? "بداية بعد نسيان" : f.full ? "نقطة بداية" : "جزئية"),
+        [btn("تعديل", () => startEditFill(f), "", "تعديل تعبئة " + f.date), btn("حذف", () => commit((d) => (d.fills = d.fills.filter((x) => x.id !== f.id)), "حُذفت التعبئة", { undo: true }), "danger", "حذف تعبئة " + f.date)],
+      ]);
+    }).reverse();
+    fill("records", rows.length ? rows : emptyRow(9, "لا توجد تعبئات بعد. سجّل أول تعبئة من النموذج أعلاه."));
+    labelCells("records");
+    if (!editFill && !val("price") && data.fills.length) $("price").value = data.fills[data.fills.length - 1].price;
+    updateFillTotal();
+  }
+
+  function renderTrips(s) {
+    fill("tripStats", A.tripStats(data.trips).map((t) => row([TYPES[t.type], U.fmt(t.n), U.fmt(t.km) + " كم", U.fmt(t.share * 100) + "%", t.speed ? U.fmt(t.speed) + " كم/س" : "—", t.l100 ? U.fmt(t.l100, 1) + " (رحلات: " + t.readN + ")" : "—"])));
+    const list = [...data.trips].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    fill("tripRecords", list.length ? list.map((t) => {
+      const c = A.tripCost(t, s.kmpl, data.fills);
+      return row([t.date, (t.name || "رحلة") + " · " + TYPES[t.type], U.fmt(t.km, 1), c.speed ? U.fmt(c.speed) : "—", U.fmt(c.liters, 2), money(c.cost),
+        h("span", { class: "badge" }, c.measured ? "قراءة السيارة" : c.liters ? "تقديري" : "لا يوجد متوسط بعد"),
+        [btn("تعديل", () => startEditTrip(t), "", "تعديل رحلة " + t.date), btn("حذف", () => commit((d) => (d.trips = d.trips.filter((x) => x.id !== t.id)), "حُذفت الرحلة", { undo: true }), "danger", "حذف رحلة " + t.date)]]);
+    }) : emptyRow(8, "لا توجد رحلات بعد."));
+    labelCells("tripRecords");
+  }
+
+  // ---------- الحاسبة ----------
+  function renderCalc(s) {
+    const lastFill = data.fills[data.fills.length - 1];
+    if (s.kmpl) ["cEff", "rEff"].forEach((id) => { if (!val(id)) $(id).value = s.kmpl.toFixed(2); });
+    if (lastFill && !val("cPrice")) $("cPrice").value = lastFill.price;
+    $("cSource").textContent = s.kmpl ? "متوسطك المقاس حاليًا " + U.fmt(s.kmpl, 2) + " كم/لتر، ويمكنك تغيير الرقم." : "لا يوجد قياس لسيارتك بعد، فأدخل رقمًا تقديريًا.";
+    calculate();
+  }
+  function calculate() {
+    const km = num("cKm") * ($("cRound").checked ? 2 : 1), eff = num("cEff"), price = num("cPrice");
+    $("cOut").textContent = km > 0 && eff > 0 && price > 0
+      ? "البنزين: " + U.fmt(km / eff, 1) + " لتر\nالتكلفة: " + money((km / eff) * price) + "\nتكلفة الكيلومتر: " + money(price / eff, 3)
+      : "أدخل المسافة والاستهلاك والسعر لتظهر النتيجة.";
+    const qk = num("qKm"), ql = num("qL");
+    $("qOut").textContent = qk > 0 && ql > 0 ? U.fmt(qk / ql, 2) + " كم/لتر\n" + U.fmt((ql / qk) * 100, 2) + " لتر/100كم" : "أدخل المسافة واللترات لتظهر النتيجة.";
+    const rl = num("rL"), re = num("rEff");
+    $("rOut").textContent = rl > 0 && re > 0 ? "حوالي " + U.fmt(rl * re) + " كم" : "أدخل الكمية والاستهلاك لتظهر النتيجة.";
+  }
+
+  // ---------- التقارير ----------
+  function periodData(s) {
+    const p = $("period").value, from = p === "all" ? "" : U.daysAgo(+p);
+    return { fills: data.fills.filter((f) => f.date >= from), trips: data.trips.filter((t) => t.date >= from), segments: s.segments.filter((g) => g.date >= from) };
+  }
+  // نموذج واحد للتقرير تستخدمه الشاشة وملف PDF، حتى تتطابق الأرقام دائمًا
+  function reportModel(s) {
+    const p = periodData(s), t = A.totals(p.segments), months = A.monthly(p, p.segments);
+    return {
+      p, t, months, date: U.localDate(), demo: !!realData,
+      title: "تقرير " + data.settings.carName + " " + data.settings.carYear + "، " + $("period").selectedOptions[0].textContent,
+      stats: [
+        ["متوسط الاستهلاك", t.kmpl ? U.fmt(t.kmpl, 2) + " كم/لتر" : "—", t.l100 ? U.fmt(t.l100, 2) + " لتر/100كم" : null],
+        ["تكلفة الكيلومتر", money(t.costKm, 3), "المسافة المقاسة: " + U.fmt(t.km) + " كم"],
+        ["المصروف", money(p.fills.reduce((a, f) => a + f.liters * f.price, 0)), "التعبئات: " + p.fills.length],
+        ["الرحلات المسجلة", U.fmt(p.trips.reduce((a, x) => a + x.km, 0)) + " كم", "العدد: " + p.trips.length]],
+    };
+  }
+  function renderReports(s) {
+    const m = reportModel(s), { p, t, months } = m;
+    $("reportTitle").textContent = m.title;
+    fill("reportStats", m.stats.map((x) => stat(...x)));
+    effChart("chEff", p.segments, t.kmpl);
+    C.draw($("chCost"), { type: "line", title: "تكلفة الكيلومتر لكل فترة", unit: cur() + "/كم", digits: 3, empty: "يظهر الرسم بعد قياس فترتين على الأقل.",
+      points: segmentPoints(p.segments, "costKm", (g) => "سعر اللتر: " + U.fmt(g.cost / g.liters, 2)).map((x) => ({ ...x, flag: false })), ref: t.costKm ? { name: "المتوسط", value: t.costKm } : null });
+    C.draw($("chMonth"), { type: "bar", title: "المصروف الشهري", unit: cur(), digits: 0,
+      points: months.map((x) => ({ label: x.month.replace("-", "/"), value: x.spent, tip: [U.fmt(x.liters, 1) + " لتر، التعبئات: " + x.fills] })) });
+    fill("anomalies", anomalyList(p.segments));
+    fill("monthRows", months.length ? [...months].reverse().map((x) => row([x.month, U.fmt(x.fills), U.fmt(x.liters, 1), money(x.spent), U.fmt(x.kmpl, 2), money(x.costKm, 3)])) : emptyRow(6, "لا توجد بيانات في هذه الفترة."));
+    fill("segRows", segRows(p.segments));
+    labelCells("monthRows"); labelCells("segRows");
+  }
+  async function exportPdf() {
+    const m = reportModel(A.summary(data)), pts = (k) => segmentPoints(m.p.segments, k, () => "");
+    m.charts = [
+      { type: "line", title: "كفاءة الاستهلاك (كم/لتر)", points: pts("kmpl"), ref: m.t.kmpl, digits: 2 },
+      { type: "line", title: "تكلفة الكيلومتر (" + cur() + ")", points: pts("costKm").map((x) => ({ ...x, flag: false })), ref: m.t.costKm, digits: 3 },
+      { type: "bar", title: "المصروف الشهري (" + cur() + ")", points: m.months.slice(-12).map((x) => ({ label: x.month.replace("-", "/"), value: x.spent })) }];
+    m.notes = anomalyItems(m.p.segments).map((x) => (x.status ? STATUS[x.status] + ": " : "") + x.text);
+    m.tables = [
+      { title: "ملخص شهري", heads: ["الشهر", "التعبئات", "اللترات", "المصروف", "كم/لتر", "التكلفة/كم"], rows: [...m.months].reverse().map((x) => [x.month, x.fills, U.fmt(x.liters, 1), money(x.spent), U.fmt(x.kmpl, 2), money(x.costKm, 3)]) },
+      { title: "الفترات المقاسة", heads: ["من", "إلى", "كم", "لتر", "كم/لتر", "لتر/100كم", "التكلفة/كم", "الحالة"], rows: [...m.p.segments].reverse().map((g) => [g.fromDate, g.date, U.fmt(g.km), U.fmt(g.liters, 1), U.fmt(g.kmpl, 2), U.fmt(g.l100, 2), money(g.costKm, 3), STATUS[g.status]]) }];
+    await saveFile("fuel-guard-report-" + U.localDate() + ".pdf", pdf.create(m), "application/pdf");
+  }
+
+  // ---------- التوصيات والتجارب ----------
+  function renderAdvice(s) {
+    const part = (a, b) => [h("dt", {}, a), h("dd", {}, b)];
+    fill("recs", A.recommendations(data).map((r) => h("div", { class: "card rec" }, h("h3", {}, r.title),
+      h("span", { class: "badge" + (r.level === "serious" || r.level === "warning" ? " low" : "") }, r.basis),
+      h("dl", {}, part("لماذا؟", r.why), part("ماذا تفعل؟", r.action), part("المتابعة", r.measure)))));
+    fill("experiments", [...data.experiments].reverse().map((e) => {
+      const r = A.evaluateExperiment(e, data.experiments, s.segments);
+      const text = !r.ready ? "لا توجد نتيجة بعد. الفترات قبل التغيير: " + r.nBefore + " من 3، وبعده: " + r.nAfter + " من 3."
+        : "قبل: " + U.fmt(r.before, 2) + " كم/لتر، وبعد: " + U.fmt(r.after, 2) + " كم/لتر (" + (r.change > 0 ? "زيادة " : "انخفاض ") + U.fmt(Math.abs(r.change) * 100, 1) + "%). " +
+          (r.verdict === "unclear" ? "الفرق ضمن التذبذب الطبيعي، فلا يمكن الجزم بوجود أثر."
+            : r.verdict === "better" ? "تحسن مقاس يعادل " + U.fmt(r.litersDiff, 1) + " لتر منذ التغيير. قد تشارك عوامل أخرى مثل الطقس ونوع الطريق."
+            : "الكفاءة انخفضت بعد التغيير. قد تشارك عوامل أخرى مثل الطقس ونوع الطريق.");
+      return h("div", { class: "card" }, h("h3", {}, e.name), h("p", { class: "muted" }, "منذ " + e.date + " عند " + U.fmt(e.odometer) + " كم"), h("p", {}, text),
+        btn("حذف التجربة", () => commit((d) => (d.experiments = d.experiments.filter((x) => x.id !== e.id)), "حُذفت التجربة", { undo: true }), "danger"));
+    }));
+  }
+
+  // ---------- الإعدادات ----------
+  function renderSettings() {
+    const s = data.settings, ref = A.REFERENCE[s.engine];
+    if (!setDirty) { // لا نمسح ما تكتبه إذا وصل تحديث من جهاز آخر
+    $("sName").value = s.carName; $("sYear").value = s.carYear; $("sEngine").value = s.engine; $("sTank").value = s.tankLiters; $("sCur").value = s.currency; }
+    $("refHint").textContent = ref ? "مرجع EPA الأمريكي المدمج لهذا المحرك " + U.fmt(ref, 1) + " كم/لتر. هو اختبار معياري للمقارنة وليس قياسًا لسيارتك."
+      : "اختر المحرك لعرض رقم مرجعي للمقارنة.";
+    $("backupInfo").textContent = U.bidi("آخر تصدير: " + (s.lastExport || "لم يتم بعد") + ". التعبئات: " + data.fills.length + "، الرحلات: " + data.trips.length + ".");
+  }
+  // تُقرأ عند فتح الصفحة وبعد كل حفظ فقط، ولا يُعاد رسمها إلا إذا تغيّرت
+  let backupsShown = "";
+  async function renderBackups() {
+    if (tab !== "car" || phase !== "ready") return;
+    let list;
+    try { list = await store.listBackups(); } catch (e) { backupsShown = ""; fill("backupList", h("li", { class: "muted" }, "تعذر تحميل القائمة الآن.")); return; }
+    const key = JSON.stringify(list);
+    if (key === backupsShown) return;
+    backupsShown = key;
+    fill("backupList", list.length ? list.map((b) => h("li", {}, new Date(b.time).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" }) + "، التعبئات: " + b.fills + "، الرحلات: " + b.trips + " ", btn("استعادة", async () => {
+      if (realData) return toast("أنهِ عرض البيانات التوضيحية أولًا.");
+      if (!(await ask("استعادة هذه النسخة بدل بياناتك الحالية؟ سنحفظ نسخة من الحالية أولًا.", "استعادة"))) return;
+      let old = null;
+      try { old = await store.getBackup(b.id); } catch (e) { /* الرسالة بالأسفل */ }
+      if (!old) return toast("تعذرت قراءة هذه النسخة، ولم نغيّر شيئًا.");
+      commit((d) => Object.assign(d, old), "تمت الاستعادة", { backup: true, undo: true });
+    }))) : h("li", { class: "muted" }, "تُنشأ أول نسخة تلقائيًا بعد تسجيل بيانات."));
+  }
+
+  // ---------- النماذج ----------
+  function updateFillTotal() {
+    const t = num("liters") * num("price");
+    $("fillTotal").textContent = t > 0 ? "إجمالي التعبئة: " + money(t) : "الإجمالي يظهر هنا بعد إدخال الكمية والسعر.";
+  }
+  let newFillId, newTripId; // ثابتان حتى ينجح الحفظ، فلا تتكرر التعبئة عند إعادة المحاولة
+  function resetFill() {
+    editFill = null; newFillId = U.uid(); $("fillForm").reset(); $("date").value = U.localDate(); $("fillError").textContent = "";
+    $("fillTitle").textContent = "تسجيل تعبئة بنزين"; $("fillSave").textContent = "حفظ التعبئة"; $("fillCancel").hidden = true;
+  }
+  function startEditFill(f) {
+    resetFill(); editFill = f.id;
+    $("date").value = f.date; $("odometer").value = f.odometer; $("liters").value = f.liters; $("price").value = f.price;
+    $("full").value = f.full ? "yes" : "no"; $("missed").checked = f.missed; $("note").value = f.note;
+    $("fillTitle").textContent = U.bidi("تعديل تعبئة " + f.date); $("fillSave").textContent = "حفظ التعديل"; $("fillCancel").hidden = false;
+    updateFillTotal(); $("fillForm").scrollIntoView(); $("odometer").focus();
+  }
+  $("fillForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = { id: editFill || newFillId,  date: val("date"), odometer: num("odometer"), liters: num("liters"), price: num("price"), full: $("full").value === "yes", missed: $("missed").checked, note: val("note") };
+    const v = A.validateFill(f, data.fills, data.settings);
+    $("fillError").textContent = U.bidi(v.errors.join("\n"));
+    if (v.errors.length) return;
+    if (v.warnings.length && !(await ask(v.warnings.join("\n") + "\n\nهل تريد الحفظ رغم ذلك؟", "حفظ رغم ذلك"))) return;
+    const id = editFill; // نتذكره لأن النموذج سيُفرّغ
+    if (await commit((d) => { d.fills = d.fills.filter((x) => x.id !== f.id).concat(f); }, id ? "تم حفظ التعديل" : "تم حفظ التعبئة")) { resetFill(); render(); }
+  });
+  $("fillCancel").addEventListener("click", () => { resetFill(); render(); });
+  ["liters", "price"].forEach((id) => $(id).addEventListener("input", updateFillTotal));
+
+  function resetTrip() {
+    editTrip = null; newTripId = U.uid(); $("tripForm").reset(); $("tDate").value = U.localDate(); $("tripError").textContent = "";
+    $("tripTitle").textContent = "تسجيل رحلة"; $("tripSave").textContent = "حفظ الرحلة"; $("tripCancel").hidden = true;
+  }
+  function startEditTrip(t) {
+    resetTrip(); editTrip = t.id;
+    const set = (id, v) => ($(id).value = v == null ? "" : v);
+    set("tDate", t.date); set("tName", t.name); set("tKm", t.km); set("tType", t.type); set("tStart", t.startOdo); set("tEnd", t.endOdo); set("tMin", t.minutes); set("tL100", t.lPer100);
+    $("tripTitle").textContent = U.bidi("تعديل رحلة " + t.date); $("tripSave").textContent = "حفظ التعديل"; $("tripCancel").hidden = false;
+    $("tripForm").scrollIntoView();
+  }
+  $("tripForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const a = optNum("tStart"), b = optNum("tEnd"), minutes = optNum("tMin"), l = optNum("tL100"), errors = [];
+    let km = optNum("tKm");
+    const date = val("tDate");
+    if (!U.isDate(date) || date > U.localDate()) errors.push("اختر تاريخًا صحيحًا ليس في المستقبل.");
+    if ((a == null) !== (b == null)) errors.push("أدخل عداد البداية والنهاية معًا أو اتركهما فارغين.");
+    else if (a != null) { // العداد أدق من المسافة المكتوبة
+      if (!(b > a)) errors.push("عداد النهاية يجب أن يكون أكبر من البداية.");
+      else { const d = +(b - a).toFixed(1); if (km > 0 && Math.abs(km - d) > 1) errors.push("المسافة المكتوبة لا تطابق فرق العداد (" + d + " كم). صحّح أحدهما."); km = d; }
+    }
+    if (!errors.length && !(km > 0)) errors.push("أدخل مسافة صحيحة أو قراءتي العداد.");
+    if (minutes != null && !(minutes > 0)) errors.push("مدة الرحلة غير صحيحة.");
+    else if (minutes && km > 0 && km / (minutes / 60) > 250) errors.push("السرعة الناتجة غير منطقية. راجع المسافة والمدة.");
+    if (l != null && !(l >= 2 && l <= 40)) errors.push("قراءة لتر/100كم يجب أن تكون بين 2 و40.");
+    $("tripError").textContent = errors.join("\n");
+    if (errors.length) return;
+    const old = data.trips.find((x) => x.id === editTrip);
+    const t = { id: editTrip || newTripId, date, name: val("tName"), km, startOdo: a, endOdo: b, minutes, lPer100: l, type: $("tType").value, source: old ? old.source : "manual" };
+    if (await commit((d) => { d.trips = d.trips.filter((x) => x.id !== t.id).concat(t); }, editTrip ? "تم حفظ التعديل" : "تم حفظ الرحلة")) resetTrip();
+  });
+  $("tripCancel").addEventListener("click", resetTrip);
+
+  $("expForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const x = { id: U.uid(), name: val("eName"), date: val("eDate"), odometer: num("eOdo") };
+    const err = !x.name ? "اكتب ما الذي غيّرته." : !U.isDate(x.date) || x.date > U.localDate() ? "اختر تاريخًا صحيحًا ليس في المستقبل." : !(x.odometer > 0) ? "أدخل قراءة عداد صحيحة."
+      : data.experiments.some((y) => y.odometer === x.odometer) ? "توجد تجربة أخرى عند العداد نفسه. غيّر شيئًا واحدًا في كل مرة." : "";
+    $("expError").textContent = err;
+    if (!err && await commit((d) => { d.experiments.push(x); d.experiments.sort((a, b) => a.odometer - b.odometer); }, "بدأ القياس")) { $("expForm").reset(); $("eDate").value = U.localDate(); }
+  });
+
+  $("setForm").addEventListener("input", () => (setDirty = true));
+  $("setForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const tank = num("sTank"), ok = tank >= 20 && tank <= 200 && val("sName") && val("sCur");
+    $("setError").textContent = ok ? "" : "أدخل الاسم والعملة، وسعة خزان بين 20 و200 لتر.";
+    if (ok && await commit((d) => Object.assign(d.settings, { carName: val("sName"), carYear: val("sYear"), engine: $("sEngine").value, tankLiters: tank, currency: val("sCur") }), "تم حفظ الإعدادات")) setDirty = false;
+  });
+
+  // ---------- التصدير والاستيراد ----------
+  // يرجع true إذا سُلّم الملف للمستخدم فعلًا
+  async function saveFile(name, content, type) {
+    const blob = new Blob([content], { type });
+    if (hosted) {
+      if (!downloads) { toast("التنزيل غير متاح هنا. افتح الموقع من Safari وأنت مسجل الدخول."); return false; }
+      try { await downloads.save({ filename: name, data: blob }); toast("تم تجهيز الملف: " + name); return true; } catch (e) {
+        toast(e && e.code === "declined" ? "أُلغي التنزيل." : e && e.code === "host_unavailable" ? "التطبيق لا يدعم التنزيل. افتح الموقع من Safari." : "تعذر تنزيل الملف. حاول مرة أخرى.");
+        return false;
+      }
+    }
+    const url = URL.createObjectURL(blob), a = h("a", { href: url, download: name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    return true;
+  }
+  async function exportJson() {
+    if (realData) return toast("أنهِ عرض البيانات التوضيحية أولًا.");
+    const copy = JSON.parse(JSON.stringify(data));
+    copy.settings.lastExport = U.localDate();
+    if (await saveFile("fuel-guard-" + U.localDate() + ".json", JSON.stringify(copy, null, 2), "application/json"))
+      commit((d) => (d.settings.lastExport = U.localDate()), "تأكد من وجود ملف النسخة، ثم انقله لمكان آمن.");
+  }
+  $("exportBtn").addEventListener("click", exportJson);
+  $("importBtn").addEventListener("click", () => (realData ? toast("أنهِ عرض البيانات التوضيحية أولًا.") : $("importFile").click()));
+  $("importFile").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const r = local.parseImport(await file.text());
+    e.target.value = "";
+    if (!r.ok) return toast(r.error);
+    const m = local.merge(data, r.data);
+    const msg = "سجلات جديدة ستُضاف: " + m.added + "\nسجلات موجودة لن تتغير: " + m.ignored + (r.skipped ? "\nسجلات غير صالحة لن تُستورد: " + r.skipped : "") + "";
+    // إذا كان الجهاز فارغًا نأخذ إعدادات النسخة أيضًا
+    const fresh = !data.fills.length && !data.trips.length && !data.experiments.length;
+    if (await ask(msg, "استيراد")) commit((d) => Object.assign(d, fresh ? r.data : m.data), "تم الاستيراد", { backup: true, undo: true });
+  });
+
+  function csv(name, head, rows) {
+    // الفاصلة العليا تمنع Excel من تنفيذ نص يبدأ بـ = كمعادلة، وBOM يجعل العربية سليمة
+    const cell = (v) => { let s = String(v == null ? "" : v); if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+    saveFile(name, "\ufeff" + [head, ...rows].map((r) => r.map(cell).join(",")).join("\r\n"), "text/csv;charset=utf-8");
+  }
+  const r3 = (n) => (n == null ? "" : +n.toFixed(3));
+  $("csvFills").addEventListener("click", () => {
+    const s = A.summary(data), by = Object.fromEntries(s.segments.map((g) => [g.id, g]));
+    csv("fuel-guard-fills.csv", ["التاريخ", "العداد", "اللترات", "سعر اللتر", "التكلفة", "ممتلئ", "كم/لتر", "التكلفة لكل كم", "الحالة", "ملاحظة"],
+      periodData(s).fills.map((f) => { const g = by[f.id]; return [f.date, f.odometer, f.liters, f.price, r3(f.liters * f.price), f.full ? "نعم" : "لا", g ? r3(g.kmpl) : "", g ? r3(g.costKm) : "", g ? STATUS[g.status] : "", f.note]; }));
+  });
+  $("csvTrips").addEventListener("click", () => {
+    const s = A.summary(data);
+    csv("fuel-guard-trips.csv", ["التاريخ", "الرحلة", "النوع", "كم", "الدقائق", "اللترات", "التكلفة", "المصدر"],
+      periodData(s).trips.map((t) => { const c = A.tripCost(t, s.kmpl, data.fills); return [t.date, t.name, TYPES[t.type], t.km, t.minutes, r3(c.liters), r3(c.cost), c.measured ? "قراءة السيارة" : "تقديري"]; }));
+  });
+  $("printBtn").hidden = hosted; // الطباعة المباشرة ممنوعة داخل claude.ai، وملف PDF يغني عنها
+  $("printBtn").addEventListener("click", () => window.print());
+  $("pdfBtn").addEventListener("click", () => exportPdf().catch(() => toast("تعذر إنشاء ملف PDF.")));
+
+  $("wipeBtn").addEventListener("click", async () => {
+    if (realData) return toast("أنهِ عرض البيانات التوضيحية أولًا.");
+    if (await ask("مسح كل التعبئات والرحلات والتجارب؟ ستبقى نسخة تلقائية يمكنك استعادتها.", "مسح الكل", true)) {
+      if (await commit((d) => { d.fills = []; d.trips = []; d.experiments = []; }, "تم المسح", { backup: true, undo: true })) { resetFill(); resetTrip(); }
+    }
+  });
+
+  // ---------- بيانات توضيحية: في الذاكرة فقط ----------
+  function demoData() {
+    const d = S.defaults(), eff = [11.8, 12.1, 11.6, 12.0, 11.9, 9.6, 11.7, 12.2, 12.0, 11.8];
+    let odo = 85000;
+    const add = (days, liters, full) => d.fills.push({ id: U.uid(), date: U.daysAgo(days), odometer: odo, liters, price: 2.18, full, missed: false, note: "" });
+    add(120, 45, true);
+    eff.forEach((k, i) => {
+      const km = 430 + ((i * 53) % 120), liters = +(km / k).toFixed(2), day = 120 - (i + 1) * 11;
+      if (i === 3) { odo += 200; add(day + 5, 15, false); odo += km - 200; add(day, +(liters - 15).toFixed(2), true); }
+      else { odo += km; add(day, liters, true); }
+    });
+    [["الدوام", 24, "city", 48, 9.6], ["سفر", 390, "highway", 215, 6.9], ["تسوق", 14, "city", 35, null], ["الدوام", 24, "city", 55, 10.1]].forEach(([name, km, type, minutes, lPer100], i) =>
+      d.trips.push({ id: U.uid(), date: U.daysAgo(40 - i * 9), name, km, startOdo: null, endOdo: null, minutes, lPer100, type, source: "manual" }));
+    d.experiments.push({ id: U.uid(), name: "ضبط ضغط الإطارات", date: d.fills[7].date, odometer: d.fills[7].odometer });
+    return d;
+  }
+  const startDemo = () => {
+    if (realData || saving) return;
+    hideToast(); // حتى لا ينتقل زر "تراجع" بين البيانات الحقيقية والوهمية
+    realData = data; data = demoData(); resetFill(); resetTrip(); clearCalc(); openTab("dash");
+  };
+  ["demoBtn", "demoBtn2", "demoBtn3"].forEach((id) => $(id).addEventListener("click", startDemo));
+  function endDemo() { hideToast(); if (saving) return; data = realData; realData = null; resetFill(); resetTrip(); clearCalc(); openTab("home"); }
+  const clearCalc = () => ["cEff", "rEff", "cPrice"].forEach((id) => ($(id).value = ""));
+
+  // ---------- محاكاة OBD ----------
+  let obdTimer = null;
+  $("obdBtn").addEventListener("click", async () => {
+    if (obdTimer) { clearInterval(obdTimer); obdTimer = null; $("obdBtn").textContent = "تشغيل محاكاة"; return; }
+    const link = O.createSimulator(), session = O.createSession();
+    let t = 0;
+    await link.connect();
+    $("obdOut").hidden = $("obdNote").hidden = false; $("obdBtn").textContent = "إيقاف المحاكاة";
+    const tick = async () => {
+      const r = {};
+      for (const cmd of ["010D", "010C", "0110"]) { const p = O.parseResponse(await link.request(cmd)); if (p) r[p.key] = p.value; }
+      const rate = session.add({ t: t++, speed: r.speed, maf: r.maf }), x = session.result();
+      fill("obdOut", stat("السرعة (وهمية)", U.fmt(r.speed) + " كم/س"), stat("دوران المحرك (وهمي)", U.fmt(r.rpm)),
+        stat("معدل الوقود (وهمي)", U.fmt(rate, 1) + " لتر/ساعة"), stat("مسافة المحاكاة", U.fmt(x.km, 2) + " كم", x.lPer100 ? U.fmt(x.lPer100, 1) + " لتر/100كم" : null));
+    };
+    obdTimer = setInterval(tick, 1000); tick();
+  });
+
+  // ---------- التنقل ----------
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-tab]");
+    if (b) { if ($("more").open) $("more").close(); openTab(b.dataset.tab); }
+  });
+  $("moreBtn").addEventListener("click", () => $("more").showModal());
+  $("more").addEventListener("click", (e) => { if (e.target === $("more") || e.target.id === "moreClose") $("more").close(); });
+  window.addEventListener("hashchange", () => { const n = location.hash.slice(1) || "home"; if (n !== tab) openTab(n); });
+  $("tab-calc").addEventListener("input", calculate);
+  $("period").addEventListener("change", render);
+  const redraw = () => { if (["dash", "analysis", "reports"].includes(tab)) render(); };
+  let resizeTimer, lastWidth = window.innerWidth;
+  window.addEventListener("resize", () => { if (window.innerWidth === lastWidth) return; lastWidth = window.innerWidth; clearTimeout(resizeTimer); resizeTimer = setTimeout(redraw, 150); });
+
+  // عند نشر نسخة جديدة والموقع مفتوح: نحتفظ بالصفحة وبما كتبته في النماذج
+  const FIELDS = [...document.querySelectorAll("#fillForm,#tripForm,#expForm,#tab-calc")].flatMap((f) => [...f.querySelectorAll("input,select")]);
+  const hot = window.claude && window.claude.hot;
+  let kept = null;
+  function restore() {
+    if (!kept || phase !== "ready") return;
+    const k = kept; kept = null;
+    if (k.editFill && data.fills.some((f) => f.id === k.editFill)) startEditFill(data.fills.find((f) => f.id === k.editFill));
+    if (k.editTrip && data.trips.some((t) => t.id === k.editTrip)) startEditTrip(data.trips.find((t) => t.id === k.editTrip));
+    Object.entries(k.fields || {}).forEach(([id, v]) => { const n = $(id); if (n) n.type === "checkbox" ? (n.checked = v) : (n.value = v); });
+    openTab(k.tab);
+  }
+  if (hot) {
+    hot.snapshot(() => ({ tab, editFill, editTrip, fields: Object.fromEntries(FIELDS.map((n) => [n.id, n.type === "checkbox" ? n.checked : n.value])) }));
+    hot.ready((d) => { if (d && d.tab) { kept = d; restore(); } });
+  }
+
+  // ---------- التشغيل ----------
+  $("whereText").textContent = hosted
+    ? "سجلاتك محفوظة في قاعدة بيانات خاصة بحسابك، وتظهر في كل جهاز تسجل الدخول منه. نأخذ نسخة تلقائية كل يوم استخدام، ومع ذلك صدّر نسخة كل شهر."
+    : "بياناتك محفوظة داخل هذا المتصفح فقط ولا تُرسل لأي جهة. مسح بيانات المتصفح أو فقدان الجهاز يحذفها، لذلك صدّر نسخة كل شهر.";
+  resetFill(); resetTrip(); $("eDate").value = U.localDate();
+  openTab(location.hash.slice(1) || "home");
+
+  async function bootCloud() {
+    const say = (t) => ($("loadingText").textContent = t);
+    const slow = setTimeout(() => say("التحميل أبطأ من المعتاد. تحقق من الإنترنت، وما زلنا نحاول."), 10000);
+    const block = (t) => { clearTimeout(slow); phase = "blocked"; store = loadingStore; $("spinner").hidden = true; say(t); render(); };
+    const use = (n) => (window.claude && window.claude.use ? window.claude.use(n).catch(() => null) : Promise.resolve(null));
+    use("downloads").then((d) => (downloads = d));
+    const [db, user] = await Promise.all([use("db"), use("user")]);
+    const uid = user && (await user.id());
+    if (!db || !uid) return block("تعذر الوصول إلى سجلاتك. سجّل الدخول إلى حسابك في claude.ai ثم أعد فتح الرابط.");
+    const remote = cloud.create({
+      db, uid,
+      onChange: (fresh, info) => {
+        clearTimeout(slow);
+        stale = !info.confirmed;
+        if (info.skipped) notice = { text: "سجلات غير صالحة لم تُعرض، عددها: " + info.skipped + ". لم نحذفها.", error: true };
+        const first = phase === "loading";
+        phase = "ready"; store = remote;
+        if (realData) realData = fresh; else data = fresh;
+        render();
+        if (first) { renderBackups(); restore(); }
+      },
+      onLost: () => {
+        if (phase === "loading") return block("تعذر الوصول إلى قاعدة البيانات. أعد فتح الموقع بعد قليل.");
+        stale = true; notice = { text: "انقطع الاتصال بقاعدة البيانات. لن يُحفظ أي تغيير حتى تعيد فتح الموقع.", error: true }; render();
+      },
+    });
+    remote.start();
+  }
+  if (hosted) bootCloud();
+  else {
+    // إذا عدّلت البيانات في نافذة أخرى نحدّث هذه النافذة
+    window.addEventListener("storage", (e) => { if (e.key === S.KEY) { const fresh = local.load().data; if (realData) realData = fresh; else data = fresh; render(); } });
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    if ("serviceWorker" in navigator && location.protocol.startsWith("http") && document.querySelector('link[rel="manifest"]')) navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
+})();

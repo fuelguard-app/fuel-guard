@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<title>FUEL GUARD</title>
+<meta name="claude:search" content="موقع FUEL GUARD العربي لتتبع استهلاك الوقود. يسجل المستخدم تعبئات البنزين والرحلات، ويرى كم/لتر وتكلفة الكيلومتر والتغيرات غير الطبيعية، ويصدّر تقارير PDF وCSV. Arabic RTL fuel log, mileage tracker and car fuel economy dashboard with a dark navy and green look.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="FUEL GUARD">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>FUEL GUARD</h1>
+    <p class="subtitle">نظام ذكي لتحليل استهلاك الوقود</p>
+  </div>
+  <div class="who"><p class="car" id="carLabel">Mazda 6 | 2021</p><p class="sync" id="sync" role="status"></p></div>
+</header>
+
+<!-- أزرار التنقل: كل زر يفتح القسم الذي يحمل الاسم نفسه -->
+<nav class="tabs" id="tabs" aria-label="أقسام الموقع">
+  <button type="button" data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/></svg>الرئيسية</button>
+  <button type="button" data-tab="dash"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18a9 9 0 1116 0M12 15l4-5"/></svg>اللوحة</button>
+  <button type="button" data-tab="fuel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V4h10v17M3 21h12M7 8h4M14 11h2v6a2 2 0 004 0V9l-3-3"/></svg>التعبئة</button>
+  <button type="button" data-tab="analysis"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></svg>التحليل</button>
+  <button type="button" class="extra" data-tab="trips">الرحلات</button>
+  <button type="button" class="extra" data-tab="calc">الحاسبة</button>
+  <button type="button" class="extra" data-tab="reports">التقارير</button>
+  <button type="button" class="extra" data-tab="advice">التوفير</button>
+  <button type="button" class="extra" data-tab="car">الإعدادات</button>
+  <button type="button" id="moreBtn" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>المزيد</button>
+</nav>
+
+<main class="container">
+  <div id="banners"></div>
+
+  <div id="loading" class="card loading" role="status"><div id="spinner"></div><p id="loadingText">جارٍ تحميل سجلاتك…</p><button type="button" class="ghost" id="demoBtn3">عرض بيانات توضيحية</button></div>
+
+  <!-- 1) الصفحة الرئيسية -->
+  <section id="tab-home" hidden>
+    <div class="welcome">
+      <div class="welcome-text"><h2>اعرف أين يذهب بنزينك</h2>
+      <p>سجّل كل تعبئة في نصف دقيقة، واعرف كم تقطع باللتر، وكم يكلفك الكيلومتر، ومتى يتغير استهلاك سيارتك.</p>
+      <div class="row"><button type="button" data-tab="fuel">سجّل تعبئة</button><button type="button" class="ghost" data-tab="dash">لوحة التحكم</button></div></div>
+      <svg class="scene" viewBox="0 0 640 250" role="img" aria-label="رسم سيارة سيدان حمراء على الطريق بجانب مضخة وقود">
+      <path d="M0 205H640" stroke="#0a2a26" stroke-width="42"/><path d="M20 205H620" stroke="#e9d9a8" stroke-width="4" stroke-dasharray="44 34"/>
+      <g fill="#f4ead0"><rect x="40" y="62" width="74" height="122" rx="8"/><rect x="30" y="176" width="94" height="10" rx="3"/></g><rect x="52" y="76" width="50" height="30" rx="4" fill="#123f39"/><path d="M60 98l14-14M77 98l14-14" stroke="#f4ead0" stroke-width="4" stroke-linecap="round"/>
+      <path d="M114 96h14q8 0 8 9v44q0 11 9 11t9-11V84l-14-15" fill="none" stroke="#f4ead0" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M186 176q-8-2-8-16 0-24 12-32 26-10 66-14 40-42 100-46 74-4 122 44 74 6 104 26 14 12 12 34-2 6-14 6z" fill="#b3202c"/>
+      <path d="M186 146q-6 1-8 12h20q10-4 10-12z" fill="#ff9b8a"/><path d="M592 146h-30q-8 2-8 8 20 4 38 2z" fill="#ffe7ad"/>
+      <path d="M270 113q34-30 78-33l4 33zM364 79q56-2 92 33l-86 1z" fill="#142c3a"/>
+      <path d="M200 134q170-14 386 4" fill="none" stroke="#e4535b" stroke-width="4" stroke-linecap="round"/><path d="M372 130h22M296 131h20" stroke="#7d1119" stroke-width="5" stroke-linecap="round"/>
+      <g><circle cx="256" cy="176" r="31" fill="#10191f"/><circle cx="256" cy="176" r="19" fill="#c9d2d6"/><path d="M256 158v36M238 176h36M243 163l26 26M269 163l-26 26" stroke="#59666d" stroke-width="4"/><circle cx="516" cy="176" r="31" fill="#10191f"/><circle cx="516" cy="176" r="19" fill="#c9d2d6"/><path d="M516 158v36M498 176h36M503 163l26 26M529 163l-26 26" stroke="#59666d" stroke-width="4"/></g>
+    </svg>
+    </div>
+    <div class="grid stats three" id="quick" hidden></div>
+    <div class="card" id="startCard"><h2>خطوات البداية</h2><ol class="list steps" id="steps"></ol><p class="hint">تريد رؤية الموقع ممتلئًا أولًا؟ <button type="button" class="link" id="demoBtn2">اعرض بيانات توضيحية</button></p></div>
+    <h2>أقسام الموقع</h2>
+    <div class="grid links">
+      <button type="button" data-tab="analysis"><b>التحليل</b><span>اتجاه الاستهلاك والتغيرات غير الطبيعية</span></button>
+      <button type="button" data-tab="trips"><b>الرحلات</b><span>السرعة والتكلفة ونوع الطريق</span></button>
+      <button type="button" data-tab="calc"><b>الحاسبة</b><span>تكلفة رحلة، واستهلاك سريع، ومدى الخزان</span></button>
+      <button type="button" data-tab="reports"><b>التقارير</b><span>رسوم شهرية وملفات PDF وExcel</span></button>
+      <button type="button" data-tab="advice"><b>التوفير</b><span>خطوات عملية وقياس أثرها</span></button>
+      <button type="button" data-tab="car"><b>الإعدادات</b><span>السيارة والنسخ الاحتياطية وOBD-II</span></button>
+    </div>
+  </section>
+
+  <!-- 2) لوحة التحكم -->
+  <section id="tab-dash" hidden>
+    <h2>لوحة الاستهلاك</h2>
+    <div class="hero card">
+      <div><span class="muted">متوسط الاستهلاك</span><strong id="average">—</strong><span class="muted" id="averageAlt"></span></div>
+      <div id="lastStatus"></div>
+    </div>
+    <div class="grid stats" id="stats"></div>
+    <div class="card"><h3>تحليل FUEL GUARD</h3><p id="dashText"></p><button type="button" class="ghost" data-tab="analysis">التحليل الكامل</button></div>
+    <div class="card"><h3>كفاءة كل فترة (كم/لتر)</h3><p class="hint">الأعلى أفضل. الأقدم يمينًا والأحدث يسارًا، والمعيّن البرتقالي فترة غير طبيعية.</p><div class="chart" id="homeChart"></div></div>
+    <div class="card"><h3>آخر التعبئات</h3><table class="compact"><thead><tr><th>التاريخ</th><th>العداد</th><th>لتر</th><th>التكلفة</th></tr></thead><tbody id="recent"></tbody></table><div class="row"><button type="button" class="ghost" data-tab="fuel">السجل الكامل</button></div></div>
+  </section>
+
+  <!-- 2) التعبئة -->
+  <section id="tab-fuel" hidden>
+    <form class="card" id="fillForm" novalidate>
+      <h2 id="fillTitle">تسجيل تعبئة بنزين</h2>
+      <div class="grid">
+        <label>تاريخ التعبئة<input type="date" id="date"></label>
+        <label>قراءة عداد السيارة (كم)<input id="odometer" inputmode="numeric" autocomplete="off" placeholder="مثال 85000"></label>
+        <label>كمية البنزين (لتر)<input id="liters" inputmode="decimal" autocomplete="off" placeholder="مثال 35"></label>
+        <label>سعر اللتر (<span class="cur">ريال</span>)<input id="price" inputmode="decimal" autocomplete="off" placeholder="مثال 2.18"></label>
+        <label>هل الخزان ممتلئ؟<select id="full"><option value="yes">نعم</option><option value="no">لا</option></select></label>
+        <label>ملاحظة (اختياري)<input id="note" maxlength="200" placeholder="مثال: طريق سفر"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="missed"> نسيت تسجيل تعبئة قبل هذه</label>
+      <p class="hint" id="fillTotal">الإجمالي يظهر هنا بعد إدخال الكمية والسعر.</p>
+      <p class="form-error" id="fillError" role="alert"></p>
+      <div class="row"><button type="submit" id="fillSave">حفظ التعبئة</button><button type="button" class="ghost" id="fillCancel" hidden>إلغاء التعديل</button></div>
+    </form>
+    <div class="card">
+      <h2>سجل الاستهلاك</h2>
+      <div class="scroll"><table class="stack"><thead><tr><th>التاريخ</th><th>العداد</th><th>المسافة</th><th>اللترات</th><th>التكلفة</th><th>كم/لتر</th><th>التكلفة/كم</th><th>الحالة</th><th></th></tr></thead><tbody id="records"></tbody></table></div>
+      <p class="hint">النتيجة تظهر عند التعبئة الكاملة فقط، وتشمل المسافة واللترات منذ آخر تعبئة كاملة.</p>
+    </div>
+  </section>
+
+  <!-- التحليل -->
+  <section id="tab-analysis" hidden>
+    <h2>تحليل الاستهلاك</h2>
+    <div class="card"><h3>الخلاصة</h3><p id="analysis"></p></div>
+    <div class="grid stats" id="anStats"></div>
+    <div class="card"><h3>كفاءة كل فترة (كم/لتر)</h3><p class="hint">الأقدم يمينًا والأحدث يسارًا، والمعيّن البرتقالي فترة غير طبيعية.</p><div class="chart" id="anChart"></div></div>
+    <div class="card"><h3>التغيرات غير الطبيعية</h3><ul class="list" id="anAnomalies"></ul></div>
+    <div class="card"><h3>كل الفترات المقاسة</h3><div class="scroll"><table class="stack"><thead><tr><th>من</th><th>إلى</th><th>كم</th><th>لتر</th><th>كم/لتر</th><th>لتر/100كم</th><th>التكلفة/كم</th><th>الحالة</th></tr></thead><tbody id="anSegs"></tbody></table></div></div>
+  </section>
+
+  <!-- 3) الرحلات -->
+  <section id="tab-trips" hidden>
+    <form class="card" id="tripForm" novalidate>
+      <h2 id="tripTitle">تسجيل رحلة</h2>
+      <div class="grid">
+        <label>التاريخ<input type="date" id="tDate"></label>
+        <label>اسم الرحلة (اختياري)<input id="tName" maxlength="80" placeholder="مثال: الدوام"></label>
+        <label>المسافة (كم)<input id="tKm" inputmode="decimal" autocomplete="off" placeholder="أو أدخل العداد بالأسفل"></label>
+        <label>نوع الطريق<select id="tType"><option value="city">مدينة</option><option value="highway">طريق سريع</option><option value="mixed">مختلط</option></select></label>
+        <label>عداد البداية (اختياري)<input id="tStart" inputmode="numeric" autocomplete="off"></label>
+        <label>عداد النهاية (اختياري)<input id="tEnd" inputmode="numeric" autocomplete="off"></label>
+        <label>المدة بالدقائق (اختياري)<input id="tMin" inputmode="numeric" autocomplete="off"></label>
+        <label>قراءة شاشة السيارة، لتر/100كم (اختياري)<input id="tL100" inputmode="decimal" autocomplete="off" placeholder="مثال 7.8"></label>
+      </div>
+      <p class="form-error" id="tripError" role="alert"></p>
+      <div class="row"><button type="submit" id="tripSave">حفظ الرحلة</button><button type="button" class="ghost" id="tripCancel" hidden>إلغاء التعديل</button></div>
+    </form>
+    <div class="card"><h2>تحليل الرحلات</h2><div class="scroll"><table><thead><tr><th>نوع الطريق</th><th>الرحلات</th><th>المسافة</th><th>النسبة</th><th>متوسط السرعة</th><th>لتر/100كم</th></tr></thead><tbody id="tripStats"></tbody></table></div>
+      <p class="hint">عمود لتر/100كم من قراءات شاشة السيارة التي أدخلتها فقط.</p></div>
+    <div class="card"><h2>سجل الرحلات</h2><div class="scroll"><table class="stack"><thead><tr><th>التاريخ</th><th>الرحلة</th><th>كم</th><th>كم/س</th><th>اللترات</th><th>التكلفة</th><th>المصدر</th><th></th></tr></thead><tbody id="tripRecords"></tbody></table></div>
+      <p class="hint">«تقديري» يعني أن الحساب من متوسط استهلاكك العام، وليس قياسًا لهذه الرحلة.</p></div>
+  </section>
+
+  <!-- 4) الحاسبة -->
+  <section id="tab-calc" hidden>
+    <div class="card" id="calcTrip"><h2>تكلفة رحلة</h2>
+      <div class="grid">
+        <label>المسافة (كم)<input id="cKm" inputmode="decimal" placeholder="مثال 400"></label>
+        <label>الاستهلاك (كم/لتر)<input id="cEff" inputmode="decimal" placeholder="مثال 12"></label>
+        <label>سعر اللتر (<span class="cur">ريال</span>)<input id="cPrice" inputmode="decimal" placeholder="مثال 2.18"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="cRound"> ذهاب وعودة</label>
+      <p class="hint" id="cSource"></p>
+      <output class="result" id="cOut"></output></div>
+    <div class="card"><h2>حساب استهلاك سريع</h2>
+      <div class="grid">
+        <label>المسافة المقطوعة (كم)<input id="qKm" inputmode="decimal" placeholder="مثال 500"></label>
+        <label>البنزين المستخدم (لتر)<input id="qL" inputmode="decimal" placeholder="مثال 40"></label>
+      </div><output class="result" id="qOut"></output></div>
+    <div class="card"><h2>كم تكفيني هذه الكمية؟</h2>
+      <div class="grid">
+        <label>البنزين في الخزان (لتر)<input id="rL" inputmode="decimal" placeholder="مثال 30"></label>
+        <label>الاستهلاك (كم/لتر)<input id="rEff" inputmode="decimal" placeholder="مثال 12"></label>
+      </div><output class="result" id="rOut"></output>
+      <p class="hint">رقم تقريبي، فلا تعتمد عليه للوصول بخزان شبه فارغ.</p></div>
+  </section>
+
+  <!-- 5) التقارير -->
+  <section id="tab-reports" hidden>
+    <div class="row filters no-print">
+      <label>الفترة<select id="period"><option value="30">آخر 30 يومًا</option><option value="90">آخر 90 يومًا</option><option value="365">آخر سنة</option><option value="all" selected>كل البيانات</option></select></label>
+      <button type="button" id="pdfBtn">تنزيل التقرير PDF</button>
+      <button type="button" class="ghost" id="printBtn">طباعة</button>
+      <button type="button" class="ghost" id="csvFills">تعبئات Excel ‏(CSV)</button>
+      <button type="button" class="ghost" id="csvTrips">رحلات Excel ‏(CSV)</button>
+    </div>
+    <h2 id="reportTitle">تقرير الاستهلاك</h2>
+    <div class="grid stats" id="reportStats"></div>
+    <div class="card"><h3>كفاءة الاستهلاك (كم/لتر)</h3><div class="chart" id="chEff"></div></div>
+    <div class="card"><h3>تكلفة الكيلومتر (<span class="cur">ريال</span>)</h3><div class="chart" id="chCost"></div></div>
+    <div class="card"><h3>المصروف الشهري (<span class="cur">ريال</span>)</h3><div class="chart" id="chMonth"></div></div>
+    <div class="card"><h3>التغيرات غير الطبيعية</h3><ul class="list" id="anomalies"></ul></div>
+    <div class="card"><h3>ملخص شهري</h3><div class="scroll"><table class="stack"><thead><tr><th>الشهر</th><th>التعبئات</th><th>اللترات</th><th>المصروف</th><th>كم/لتر</th><th>التكلفة/كم</th></tr></thead><tbody id="monthRows"></tbody></table></div></div>
+    <div class="card"><h3>تفاصيل الفترات المقاسة</h3><div class="scroll"><table class="stack"><thead><tr><th>من</th><th>إلى</th><th>كم</th><th>لتر</th><th>كم/لتر</th><th>لتر/100كم</th><th>التكلفة/كم</th><th>الحالة</th></tr></thead><tbody id="segRows"></tbody></table></div></div>
+  </section>
+
+  <!-- 6) التوفير -->
+  <section id="tab-advice" hidden>
+    <h2>توصيات عملية</h2>
+    <p class="hint">هذه خطوات للتجربة وليست وعودًا بالتوفير. الأثر الحقيقي هو ما تقيسه على سيارتك.</p>
+    <div id="recs"></div>
+    <form class="card" id="expForm" novalidate>
+      <h2>قِس أثر أي تغيير</h2>
+      <p class="hint">غيّر شيئًا واحدًا فقط، مثل ضغط الإطارات، وسجّله هنا. نقارن 3 فترات على الأقل قبله و3 بعده.</p>
+      <div class="grid">
+        <label>ما الذي غيّرته؟<input id="eName" maxlength="80" placeholder="مثال: ضبط الإطارات"></label>
+        <label>التاريخ<input type="date" id="eDate"></label>
+        <label>قراءة العداد عند التغيير<input id="eOdo" inputmode="numeric" autocomplete="off"></label>
+      </div>
+      <p class="form-error" id="expError" role="alert"></p>
+      <button type="submit">بدء القياس</button>
+    </form>
+    <div id="experiments"></div>
+  </section>
+
+  <!-- 7) الإعدادات -->
+  <section id="tab-car" hidden>
+    <form class="card" id="setForm" novalidate>
+      <h2>السيارة</h2>
+      <div class="grid">
+        <label>اسم السيارة<input id="sName" maxlength="40"></label>
+        <label>الموديل<input id="sYear" maxlength="10"></label>
+        <label>المحرك<select id="sEngine"><option value="">لا أعرف</option><option value="na">2.5 لتر عادي</option><option value="turbo">2.5 لتر تيربو</option></select></label>
+        <label>سعة الخزان (لتر)<input id="sTank" inputmode="decimal"></label>
+        <label>العملة<input id="sCur" maxlength="12"></label>
+      </div>
+      <p class="hint" id="refHint"></p>
+      <p class="form-error" id="setError" role="alert"></p>
+      <button type="submit">حفظ الإعدادات</button>
+    </form>
+    <div class="card"><h2>حماية بياناتك</h2>
+      <p id="whereText"></p>
+      <p class="muted" id="backupInfo"></p>
+      <div class="row">
+        <button type="button" id="exportBtn">تصدير نسخة احتياطية</button>
+        <button type="button" class="ghost" id="importBtn">استيراد نسخة</button>
+        <input type="file" id="importFile" accept=".json,application/json" hidden>
+      </div>
+      <details><summary>النسخ التلقائية</summary><ul class="list" id="backupList"></ul></details>
+      <details><summary>تجربة ومسح</summary><div class="row">
+        <button type="button" class="ghost" id="demoBtn">عرض بيانات توضيحية</button>
+        <button type="button" class="danger" id="wipeBtn">مسح كل البيانات</button></div></details>
+    </div>
+    <div class="card"><h2>الربط مع OBD-II</h2>
+      <p>غير متصل. هذه النسخة لا تقرأ من سيارتك بعد. الجزء الجاهز هو فهم قراءات الجهاز وحساب الوقود منها، وتستطيع تجربته بمحاكاة.</p>
+      <div class="row"><button type="button" class="ghost" id="obdBtn">تشغيل محاكاة</button></div>
+      <div class="grid stats" id="obdOut" hidden></div>
+      <p class="hint" id="obdNote" hidden>أرقام وهمية لاختبار البرنامج فقط، ولا تُحفظ مع بياناتك.</p></div>
+  </section>
+</main>
+<dialog id="ask" aria-label="تأكيد"></dialog>
+<dialog id="more" aria-label="بقية الأقسام"><div class="grid links">
+  <button type="button" data-tab="trips"><b>الرحلات</b><span>السرعة والتكلفة ونوع الطريق</span></button>
+  <button type="button" data-tab="calc"><b>الحاسبة</b><span>تكلفة رحلة، واستهلاك سريع، ومدى الخزان</span></button>
+  <button type="button" data-tab="reports"><b>التقارير</b><span>رسوم شهرية وملفات PDF وExcel</span></button>
+  <button type="button" data-tab="advice"><b>التوفير</b><span>خطوات عملية وقياس أثرها</span></button>
+  <button type="button" data-tab="car"><b>الإعدادات</b><span>السيارة والنسخ الاحتياطية وOBD-II</span></button>
+</div><button type="button" class="ghost" id="moreClose">إغلاق</button></dialog>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+
+<!-- الترتيب مهم: الأدوات أولًا ثم من يستخدمها -->
+<script src="js/utils.js"></script>
+<script src="js/storage.js"></script>
+<script src="js/analysis.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/obd.js"></script>
+<script src="js/cloud.js"></script>
+<script src="js/pdf.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
