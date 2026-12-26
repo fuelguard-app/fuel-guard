@@ -21,7 +21,7 @@ p{margin:0 0 10px}
 .who{text-align:end}.car{margin:0;font-weight:600;font-size:14px;white-space:nowrap}
 .sync{margin:0;font-size:12px;color:var(--muted);white-space:nowrap}.sync::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--brand);margin-inline-end:6px}.sync[data-state=wait]::before{background:var(--warn)}.sync[data-state=bad]::before{background:var(--bad)}
 .muted{color:var(--muted)}
-.hint{color:var(--muted);font-size:13px}
+.hint{color:var(--muted);font-size:13px}.hint a{color:var(--sky)}
 .ic{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
 .card{background:var(--card);padding:20px;border-radius:var(--r);margin:14px 0;border:1px solid var(--line)}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:0 14px;align-items:start}
@@ -90,6 +90,7 @@ details{margin-top:14px}summary{cursor:pointer;min-height:40px;color:var(--muted
 .stage-car svg{display:block;width:100%;height:auto;max-height:100%;animation:show .35s ease-out}
 .stage-car[data-view=front] svg,.stage-car[data-view=rear] svg{width:auto;height:100%;max-width:100%;min-height:0}
 .stage-car{overflow:hidden}
+.stage-car img{display:block;width:100%;height:100%;min-height:0;object-fit:contain;object-position:50% 100%;animation:show .35s ease-out;user-select:none;-webkit-user-drag:none}
 @keyframes show{from{opacity:0;transform:translateY(6px)}}
 .dial{text-align:center;min-width:0;margin-top:10px}.dial>div{max-width:250px;margin:auto}.dial p{color:#b6c3d1;font-size:12.5px;line-height:1.7;margin:4px 0 0;text-wrap:balance}
 .gauge{display:block;width:100%;height:auto;direction:ltr}

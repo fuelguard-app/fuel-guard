@@ -36,7 +36,7 @@
   const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
   const monthName = (m) => MONTHS[+m.slice(5) - 1] + " " + m.slice(0, 4);
   const servName = (t) => I.TYPES[t][0];
-  const ui = { view: "side", chartView: "period", chartMetric: "kmpl", groupBy: "route" }; // اختيارات العرض فقط، ولا تُحفظ مع بياناتك
+  const ui = { view: "front", chartView: "period", chartMetric: "kmpl", groupBy: "route" }; // اختيارات العرض فقط، ولا تُحفظ مع بياناتك
   const cur = () => data.settings.currency;
   const money = (n, d = 2) => (n == null ? "—" : U.fmt(n, d) + " " + cur());
 
@@ -183,9 +183,12 @@
   function renderCar() {
     const c = CAR.COLORS[data.settings.color] || CAR.COLORS.red;
     $("stage").style.setProperty("--paint", c[1]);
-    if (carShown === ui.view) return;
-    carShown = ui.view; $("carView").dataset.view = ui.view;
-    $("carView").innerHTML = CAR.views[ui.view](); // رسم ثابت من ملف car.js، لا يدخله أي نص من المستخدم
+    const look = data.settings.look, key = look + ui.view;
+    if (carShown === key) return;
+    carShown = key; $("carView").dataset.view = ui.view;
+    $("carView").innerHTML = look === "draw" ? CAR.views[ui.view]() : CAR.photo(ui.view);
+    const img = $("carView").querySelector("img");
+    if (img) img.onerror = () => { $("carView").innerHTML = CAR.views[ui.view](); }; // إذا تعذر تحميل الصورة نعرض الرسم
   }
   function renderGauges(s) {
     const f = I.fuelLevel(data, s.kmpl), low = f.known && f.percent <= 15;
@@ -458,7 +461,7 @@
   function renderSettings() {
     const s = data.settings, ref = A.REFERENCE[s.engine];
     if (!setDirty) { // لا نمسح ما تكتبه إذا وصل تحديث من جهاز آخر
-    $("sName").value = s.carName; $("sYear").value = s.carYear; $("sEngine").value = s.engine; $("sTank").value = s.tankLiters; $("sCur").value = s.currency; $("sColor").value = CAR.COLORS[s.color] ? s.color : "red"; }
+    $("sName").value = s.carName; $("sYear").value = s.carYear; $("sEngine").value = s.engine; $("sTank").value = s.tankLiters; $("sCur").value = s.currency; $("sColor").value = CAR.COLORS[s.color] ? s.color : "red"; $("sLook").value = s.look; }
     $("refHint").textContent = ref ? "مرجع EPA الأمريكي المدمج لهذا المحرك " + U.fmt(ref, 1) + " كم/لتر. هو اختبار معياري للمقارنة وليس قياسًا لسيارتك."
       : "اختر المحرك لعرض رقم مرجعي للمقارنة.";
     $("backupInfo").textContent = U.bidi("آخر تصدير: " + (s.lastExport || "لم يتم بعد") + ". التعبئات: " + data.fills.length + "، الرحلات: " + data.trips.length + "، الصيانة: " + data.maintenance.length + ".");
@@ -610,7 +613,7 @@
     e.preventDefault();
     const tank = num("sTank"), ok = tank >= 20 && tank <= 200 && val("sName") && val("sCur");
     $("setError").textContent = ok ? "" : "أدخل الاسم والعملة، وسعة خزان بين 20 و200 لتر.";
-    if (ok && await commit((d) => Object.assign(d.settings, { carName: val("sName"), carYear: val("sYear"), engine: $("sEngine").value, tankLiters: tank, currency: val("sCur"), color: $("sColor").value }), "تم حفظ الإعدادات")) setDirty = false;
+    if (ok && await commit((d) => Object.assign(d.settings, { carName: val("sName"), carYear: val("sYear"), engine: $("sEngine").value, tankLiters: tank, currency: val("sCur"), color: $("sColor").value, look: $("sLook").value }), "تم حفظ الإعدادات")) setDirty = false;
   });
 
   // ---------- التصدير والاستيراد ----------

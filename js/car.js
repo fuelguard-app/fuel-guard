@@ -130,6 +130,11 @@
     </svg>`;
   }
 
-  FG.car = { COLORS, views: { side, front, rear } };
+  // صور حقيقية مفصولة عن خلفيتها. المصدر والرخصة في img/CREDITS.md
+  const NAMES = { side: "الجانب", front: "الأمام", rear: "الخلف" };
+  const SRC = { side: "img/car-side.webp", front: "img/car-front.webp", rear: "img/car-rear.webp" };
+  const photo = (v) => `<img src="${SRC[v]}" alt="صورة Mazda 6 من ${NAMES[v]}" draggable="false">`;
+
+  FG.car = { COLORS, views: { side, front, rear }, photo };
   if (typeof module !== "undefined") module.exports = FG;
 })(typeof window !== "undefined" ? window : globalThis);
